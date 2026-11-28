@@ -8,10 +8,14 @@ ManifestDPIAware true
 !define APPNAME "Полка"
 !define EXE "Polka.exe"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Polka"
+!define CAPABILITIES "Software\Polka\Capabilities"
 ; VERSION и SRC передаются при сборке: -DVERSION=… -DSRC=…
 
 Name "${APPNAME}"
-OutFile "..\dist\Polka-Setup-${VERSION}.exe"
+!ifndef SETUP_OUTFILE
+!define SETUP_OUTFILE "..\dist\Polka-Setup-${VERSION}.exe"
+!endif
+OutFile "${SETUP_OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\Polka"
 InstallDirRegKey HKCU "${REGKEY}" "InstallLocation"
 BrandingText "${APPNAME} ${VERSION}"
@@ -26,6 +30,7 @@ VIAddVersionKey "LegalCopyright" ""
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "WinVer.nsh"
+!include "nsDialogs.nsh"
 
 ; Цитаты о книгах — на приветствии, во время установки и в конце; каждый раз три разные
 Var Q1
@@ -34,6 +39,10 @@ Var Q2
 Var A2
 Var Q3
 Var A3
+Var SetupDefaultApps
+Var SetupDesktopShortcut
+Var SetupDefaultAppsCheckbox
+Var SetupDesktopShortcutCheckbox
 Var QFont
 Var QFontBig
 !define NQUOTES 7
@@ -141,6 +150,8 @@ Function QuoteBlock
 FunctionEnd
 
 Function .onInit
+  StrCpy $SetupDefaultApps ${BST_CHECKED}
+  StrCpy $SetupDesktopShortcut ${BST_CHECKED}
   ; три разные случайные цитаты: начало и шаг 1–3 (цитат 7 — простое число, номера не повторяются)
   System::Call 'kernel32::GetTickCount()i.r0'
   IntOp $0 $0 & 0x7FFFFFFF
@@ -183,12 +194,14 @@ ShowInstDetails nevershow
 !define MUI_FINISHPAGE_RUN_TEXT "Запустить «Полку»"
 
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE WelcomeLeave
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_HEADER_TEXT "Ставлю «Полку» на место"
 !define MUI_PAGE_HEADER_SUBTEXT "Несколько секунд — и можно читать."
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW InstShow
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE FinishLeave
 !insertmacro MUI_PAGE_FINISH
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "«Полка» будет полностью удалена с компьютера вместе с её данными: библиотекой, местом чтения, закладками, цитатами и заметками в программе.$\r$\nПапка «Читательский дневник» и сами книги не удаляются."
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -196,12 +209,19 @@ ShowInstDetails nevershow
 !insertmacro MUI_LANGUAGE "Russian"
 
 Function WelcomeShow
-  ; на странице приветствия кнопка «Далее» сразу называется «Установить»
   GetDlgItem $0 $HWNDPARENT 1
   SendMessage $0 ${WM_SETTEXT} 0 "STR:Установить"
+  ${NSD_CreateCheckbox} 121u 90u 195u 12u "Настроить «Полку» как приложение по умолчанию"
+  Pop $SetupDefaultAppsCheckbox
+  ${NSD_SetState} $SetupDefaultAppsCheckbox $SetupDefaultApps
+  SetCtlColors $SetupDefaultAppsCheckbox "202020" "FFFFFF"
+  ${NSD_CreateCheckbox} 121u 105u 195u 12u "Создать ярлык на рабочем столе"
+  Pop $SetupDesktopShortcutCheckbox
+  ${NSD_SetState} $SetupDesktopShortcutCheckbox $SetupDesktopShortcut
+  SetCtlColors $SetupDesktopShortcutCheckbox "202020" "FFFFFF"
   Call MakeFonts
   ; ниже текста приветствия — цитата
-  ${NSD_CreateLabel} 132u 108u 183u 60u "$Q1"
+  ${NSD_CreateLabel} 132u 124u 183u 59u "$Q1"
   Pop $R0
   SetCtlColors $R0 "5A4636" "FFFFFF"
   SendMessage $R0 ${WM_SETFONT} $QFont 1
@@ -211,12 +231,17 @@ Function WelcomeShow
   StrCpy $R0 $mui.WelcomePage.Text
   Call CtlRect
   IntOp $4 $4 - $R6
-  IntOp $4 $4 - 8
+  IntOp $4 $4 - 88
   System::Call 'user32::SetWindowPos(p $R0, p 0, i 0, i 0, i R7, i r4, i 0x16)'
   Pop $R0
   StrCpy $R1 $Q1
   StrCpy $R3 $A1
   Call QuoteBlock
+FunctionEnd
+
+Function WelcomeLeave
+  ${NSD_GetState} $SetupDefaultAppsCheckbox $SetupDefaultApps
+  ${NSD_GetState} $SetupDesktopShortcutCheckbox $SetupDesktopShortcut
 FunctionEnd
 
 ; во время установки: вместо списка файлов — крупная цитата по центру
@@ -269,6 +294,17 @@ Function FinishShow
   System::Call 'user32::SetWindowPos(p $R0, p 0, i R5, i R9, i 0, i 0, i 0x15)'
 FunctionEnd
 
+Function FinishLeave
+  ${If} $SetupDefaultApps == ${BST_CHECKED}
+    ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
+    ${If} $0 >= 22000
+      ExecShell "open" "ms-settings:defaultapps?registeredAppUser=Polka"
+    ${Else}
+      ExecShell "open" "ms-settings:defaultapps"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 ; закрыть запущенную «Полку» штатно (она успеет сохранить место чтения); принудительно — только если не закрылась за 10 с
 !macro CLOSE_POLKA UN
 Function ${UN}ClosePolka
@@ -307,7 +343,9 @@ Section "Install"
 
   ; ярлыки
   CreateShortCut "$SMPROGRAMS\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
-  CreateShortCut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
+  ${If} $SetupDesktopShortcut == ${BST_CHECKED}
+    CreateShortCut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
+  ${EndIf}
 
   ; «Приложения и возможности» Windows
   WriteRegStr HKCU "${REGKEY}" "DisplayName" "${APPNAME}"
@@ -331,11 +369,13 @@ Section "Install"
   WriteRegStr HKCU "Software\Classes\Applications\${EXE}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
   WriteRegStr HKCU "Software\Classes\Applications\${EXE}\SupportedTypes" ".fb2" ""
   WriteRegStr HKCU "Software\Classes\Applications\${EXE}\SupportedTypes" ".epub" ""
-  ; если у .fb2 ещё нет программы по умолчанию — пусть будет Полка
-  ; (HKCR — с учётом программ, установленных для всех пользователей: их не перебиваем)
-  ReadRegStr $0 HKCR ".fb2" ""
-  StrCmp $0 "" 0 +2
-    WriteRegStr HKCU "Software\Classes\.fb2" "" "Polka.Book"
+  ; выбор программы по умолчанию пользователь делает в настройках Windows
+  WriteRegStr HKCU "Software\RegisteredApplications" "Polka" "${CAPABILITIES}"
+  WriteRegStr HKCU "${CAPABILITIES}" "ApplicationName" "${APPNAME}"
+  WriteRegStr HKCU "${CAPABILITIES}" "ApplicationDescription" "Читалка книг FB2 и EPUB"
+  WriteRegStr HKCU "${CAPABILITIES}" "ApplicationIcon" "$INSTDIR\${EXE},0"
+  WriteRegStr HKCU "${CAPABILITIES}\FileAssociations" ".fb2" "Polka.Book"
+  WriteRegStr HKCU "${CAPABILITIES}\FileAssociations" ".epub" "Polka.Book"
 
   ; ссылки polka:// из файлов дневника
   WriteRegStr HKCU "Software\Classes\polka" "" "URL:Polka"
@@ -369,14 +409,6 @@ Function un.CleanExt
     Goto loop
   done:
   DeleteRegValue HKCU "$R1\OpenWithProgids" "Polka.Book"
-  ReadRegStr $0 HKCU "$R1\UserChoice" "ProgId"
-  StrCmp $0 "Polka.Book" +2 0
-  StrCmp $0 "Applications\${EXE}" 0 +2
-    DeleteRegKey HKCU "$R1\UserChoice"
-  ReadRegStr $0 HKCU "$R1\UserChoiceLatest\ProgId" "ProgId"
-  StrCmp $0 "Polka.Book" +2 0
-  StrCmp $0 "Applications\${EXE}" 0 +2
-    DeleteRegKey HKCU "$R1\UserChoiceLatest"
   DeleteRegKey /ifempty HKCU "$R1\OpenWithProgids"
   DeleteRegKey /ifempty HKCU "$R1\OpenWithList"
   DeleteRegKey /ifempty HKCU "$R1"
@@ -388,6 +420,9 @@ Section "Uninstall"
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "${REGKEY}"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Polka"
+  DeleteRegKey HKCU "${CAPABILITIES}"
+  DeleteRegKey /ifempty HKCU "Software\Polka"
   DeleteRegKey HKCU "Software\Classes\Polka.Book"
   DeleteRegKey HKCU "Software\Classes\Applications\${EXE}"
   DeleteRegKey HKCU "Software\Classes\polka"

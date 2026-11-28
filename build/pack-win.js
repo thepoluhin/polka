@@ -1,11 +1,17 @@
 // Сборка файлов программы для установщика: dist/win/Polka (дальше — build/make-installer.sh)
-const fs = require('fs'), path = require('path'), { execSync } = require('child_process');
+const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
 const ResEdit = require('resedit');
-const ELECTRON_ZIP = process.argv[2];
-const OUT = path.resolve(__dirname, '../dist/win/Polka');
-fs.rmSync(path.dirname(OUT), { recursive: true, force: true });
+const electronSource = path.resolve(process.argv[2]);
+const customOutput = process.argv[3];
+const OUT = customOutput ? path.resolve(customOutput) : path.resolve(__dirname, '../dist/win/Polka');
+if (customOutput && fs.existsSync(OUT)) throw new Error('Output directory already exists: ' + OUT);
+if (!customOutput) fs.rmSync(path.dirname(OUT), { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
-execSync(`unzip -q "${ELECTRON_ZIP}" -d "${OUT}"`);
+if (fs.statSync(electronSource).isDirectory()) {
+  fs.cpSync(electronSource, OUT, { recursive: true });
+} else {
+  execFileSync('unzip', ['-q', electronSource, '-d', OUT]);
+}
 fs.renameSync(path.join(OUT, 'electron.exe'), path.join(OUT, 'Polka.exe'));
 fs.copyFileSync(path.join(__dirname, 'Licenses.txt'), path.join(OUT, 'Licenses.txt'));
 fs.rmSync(path.join(OUT, 'resources/default_app.asar'), { force: true });

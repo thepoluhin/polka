@@ -4,7 +4,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, screen, powerSave
 Menu.setApplicationMenu(null);
 const path = require('path');
 const fs = require('fs');
-const { createHash } = require('crypto');
+const { createHash, randomUUID } = require('crypto');
 
 const BOOK_RE = /\.(fb2|epub|fb2\.zip)$/i;
 const DEBUG = !!process.env.POLKA_DEBUG;
@@ -43,6 +43,9 @@ function urlFromArgs(argv) {
 // =====================================================================
 const allowedFile = () => path.join(app.getPath('userData'), 'allowed.json');
 let allowed = { roots: [], files: [] };
+const sessionFiles = new Set();
+const movingFiles = new Set();
+const unfinishedMoves = new Map();
 let bootstrapOpen = false; // первый запуск новой версии: принять уже выбранные раньше папки
 function loadAllowed() {
   try { allowed = Object.assign({ roots: [], files: [] }, JSON.parse(fs.readFileSync(allowedFile(), 'utf8'))); }
@@ -55,6 +58,7 @@ const norm = (p) => { const r = path.resolve(String(p || '')); return process.pl
 const under = (p, root) => { const a = norm(p), r = norm(root); return a === r || a.startsWith(r.endsWith(path.sep) ? r : r + path.sep); };
 function allowRoot(dir) { if (dir && !allowed.roots.some((r) => norm(r) === norm(dir))) { allowed.roots.push(path.resolve(dir)); saveAllowed(); } }
 function allowFile(p) { if (p && !allowed.files.some((f) => norm(f) === norm(p))) { allowed.files.push(path.resolve(p)); allowed.files = allowed.files.slice(-500); saveAllowed(); } }
+function allowSessionFile(p) { if (typeof p === 'string' && BOOK_RE.test(p)) sessionFiles.add(norm(p)); }
 // Для нового файла разрешаем существующего родителя. Битую ссылку считаем недоступной.
 function realDestination(p) {
   try { return fs.realpathSync.native(p); }
@@ -74,7 +78,7 @@ function withinRoot(p, root) {
   return !!(target && base && under(target, base));
 }
 const inRoots = (p) => allowed.roots.some((r) => withinRoot(p, r));
-const canRead = (p) => inRoots(p) || allowed.files.some((f) => norm(f) === norm(p));
+const canRead = (p) => inRoots(p) || sessionFiles.has(norm(p)) || allowed.files.some((f) => norm(f) === norm(p));
 
 // запросы принимаем только от нашего окна
 const fromUs = (e) => { try { return !!win && e.sender === win.webContents && /^file:/.test(e.senderFrame.url); } catch (err) { return false; } };
@@ -114,7 +118,7 @@ app.on('second-instance', (e, argv, cwd, data) => {
   }
   const f = fileFromArgs(argv, cwd);
   const u = urlFromArgs(argv);
-  if (f) allowFile(f);
+  if (f) allowSessionFile(f);
   if (win) {
     // Windows не даёт фоновому окну просто «украсть» фокус — поднимаем через «поверх всех»
     if (win.isMinimized()) win.restore();
@@ -220,25 +224,120 @@ handle('pick-folder', async (e, title) => {
   return r.filePaths[0];
 });
 handle('pick-file', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Открыть книгу', properties: ['openFile'], filters: [{ name: 'Книги', extensions: ['fb2', 'epub', 'zip'] }] });
+  const r = await dialog.showOpenDialog(win, { title: 'Открыть книгу', properties: ['openFile', 'dontAddToRecent'], filters: [{ name: 'Книги', extensions: ['fb2', 'epub', 'zip'] }] });
   if (r.canceled) return null;
-  allowFile(r.filePaths[0]);
+  allowSessionFile(r.filePaths[0]);
   return r.filePaths[0];
 });
-handle('allow-dropped', (e, p) => { if (p && BOOK_RE.test(p)) allowFile(p); });
+handle('allow-dropped', (e, p) => allowSessionFile(p));
+handle('release-file', (e, p) => sessionFiles.delete(norm(p)));
+handle('file-in-library', (e, p, dir) => typeof dir === 'string' && !!dir && inRoots(dir) && withinRoot(p, dir));
 handle('scan', (e, dir) => (inRoots(dir) ? scanDir(dir) : { missing: !fs.existsSync(String(dir || '')), files: [], denied: true }));
 handle('read', (e, p) => { if (!canRead(p)) throw new Error('нет доступа к файлу'); return fs.promises.readFile(p); });
-handle('book-hash', async (e, p) => {
-  if (!canRead(p)) throw new Error('нет доступа к файлу');
+async function hashBookFile(p) {
   const hash = createHash('sha256');
   for await (const chunk of fs.createReadStream(p)) hash.update(chunk);
   return hash.digest('hex');
+}
+handle('book-hash', (e, p) => {
+  if (!canRead(p)) throw new Error('нет доступа к файлу');
+  return hashBookFile(p);
 });
 handle('stat', async (e, p) => {
   if (!canRead(p)) return null;
   try { const s = await fs.promises.stat(p); return { name: path.basename(p), size: s.size, mtime: s.mtimeMs }; } catch (err) { return null; }
 });
-handle('initial-file', () => { const f = pendingFile; pendingFile = null; if (f) allowFile(f); return f; });
+handle('initial-file', () => { const f = pendingFile; pendingFile = null; if (f) allowSessionFile(f); return f; });
+
+function sameFileVersion(a, b) {
+  return a.isFile() && b.isFile() && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
+}
+
+async function moveBookFile(source, dir, expectedHash) {
+  const before = await fs.promises.lstat(source);
+  if (!before.isFile()) throw new Error('Для переноса выберите сам файл книги');
+  if (!/^[a-f0-9]{64}$/.test(expectedHash)) throw new Error('Не удалось проверить выбранную книгу');
+  if (withinRoot(source, dir)) {
+    if (await hashBookFile(source) !== expectedHash) throw new Error('Исходный файл изменился. Откройте его заново');
+    return { path: source };
+  }
+  const previous = unfinishedMoves.get(norm(source));
+  if (previous && withinRoot(previous.path, dir) && previous.hash === expectedHash && sameFileVersion(before, previous.before)) {
+    try {
+      if (await hashBookFile(previous.path) === expectedHash && sameFileVersion(before, await fs.promises.lstat(source))) {
+        try { await fs.promises.unlink(source); }
+        catch (err) { return { path: previous.path, sourceKept: true }; }
+        unfinishedMoves.delete(norm(source));
+        return { path: previous.path };
+      }
+    } catch (err) { /* предыдущего файла уже нет — начнём перенос заново */ }
+  }
+  const ext = path.basename(source).match(BOOK_RE)[0];
+  const name = path.basename(source).slice(0, -ext.length);
+  const temporary = path.join(dir, '.polka-import-' + randomUUID() + '.tmp');
+  try {
+    await fs.promises.copyFile(source, temporary, fs.constants.COPYFILE_EXCL);
+    const tempHandle = await fs.promises.open(temporary, 'r+');
+    try { await tempHandle.sync(); } finally { await tempHandle.close(); }
+    if (await hashBookFile(temporary) !== expectedHash || !sameFileVersion(before, await fs.promises.lstat(source))) {
+      throw new Error('Исходный файл изменился. Откройте его заново');
+    }
+    for (let suffix = 1; suffix <= 10000; suffix++) {
+      const candidate = path.join(dir, name + (suffix > 1 ? ' (' + suffix + ')' : '') + ext);
+      try {
+        // Жёсткая ссылка публикует целый файл сразу и не перезаписывает другой файл.
+        await fs.promises.link(temporary, candidate);
+      } catch (err) {
+        if (err.code === 'EEXIST') continue;
+        if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EINVAL'].includes(err.code)) throw err;
+        try {
+          // FAT и некоторые сетевые диски не поддерживают жёсткие ссылки.
+          await fs.promises.copyFile(temporary, candidate, fs.constants.COPYFILE_EXCL);
+        } catch (copyError) {
+          if (copyError.code === 'EEXIST') continue;
+          throw copyError;
+        }
+        const target = await fs.promises.open(candidate, 'r+');
+        try { await target.sync(); } finally { await target.close(); }
+        if (await hashBookFile(candidate) !== expectedHash) throw new Error('Запись книги в папку библиотеки не прошла проверку');
+      }
+      try {
+        if (!sameFileVersion(before, await fs.promises.lstat(source))) return { path: candidate, sourceKept: true };
+        await fs.promises.unlink(source);
+      } catch (err) {
+        if (err.code !== 'ENOENT') {
+          unfinishedMoves.set(norm(source), { path: candidate, hash: expectedHash, before });
+          return { path: candidate, sourceKept: true };
+        }
+      }
+      unfinishedMoves.delete(norm(source));
+      return { path: candidate };
+    }
+    throw new Error('Не удалось подобрать свободное имя файла');
+  } finally {
+    await fs.promises.unlink(temporary).catch(() => {});
+  }
+}
+
+handle('move-book', async (e, source, dir, expectedHash) => {
+  if (typeof source !== 'string' || !BOOK_RE.test(source) || !sessionFiles.has(norm(source)) ||
+      typeof dir !== 'string' || !allowed.roots.some((root) => norm(root) === norm(dir))) {
+    throw new Error('Выберите файл и папку с книгами');
+  }
+  const key = norm(source);
+  if (movingFiles.has(key)) throw new Error('Книга уже переносится');
+  movingFiles.add(key);
+  try {
+    const result = await moveBookFile(source, dir, expectedHash);
+    if (!result.sourceKept && !withinRoot(source, dir)) {
+      const keep = allowed.files.filter((file) => norm(file) !== key);
+      if (keep.length !== allowed.files.length) { allowed.files = keep; saveAllowed(); }
+    }
+    return result;
+  } finally {
+    movingFiles.delete(key);
+  }
+});
 handle('version', () => app.getVersion());
 handle('pad-clipboard-read', async () => {
   for (const item of await clipboard.read()) {
@@ -431,5 +530,5 @@ handle('set-theme', (e, bg) => {
   try { const st = loadState(); st.bg = bg; writeJsonAtomic(stateFile(), st); } catch (err) { /* ok */ }
 });
 
-app.whenReady().then(() => { loadAllowed(); if (pendingFile) allowFile(pendingFile); createWindow(); });
+app.whenReady().then(() => { loadAllowed(); createWindow(); });
 app.on('window-all-closed', () => app.quit());

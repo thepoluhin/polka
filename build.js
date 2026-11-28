@@ -33,7 +33,7 @@ const quoteCard = src('quote-card.js').replace('__QUOTE_BACKGROUND__', quoteBack
 const notebookCover = fs.readFileSync(path.join(__dirname, 'src/notebook-cover.webp')).toString('base64');
 const notebookWire = fs.readFileSync(path.join(__dirname, 'src/notebook-wire.png')).toString('base64');
 const app = src('app.js').replace('__BUILD_DATE__', BUILD_DATE).replace('__NOTEBOOK_COVER__', notebookCover);
-const scripts = [fflate, fs.readFileSync(path.join(__dirname, 'build/hyph.js'), 'utf8'), src('parsers.js'), src('diary.js'), SOUNDS, quoteCard, app]
+const scripts = [fflate, fs.readFileSync(path.join(__dirname, 'build/hyph.js'), 'utf8'), src('parsers.js'), src('diary.js'), src('notebook-rich.js'), SOUNDS, quoteCard, app]
   // HTML normalizes CRLF before checking inline-script CSP hashes.
   .map((code) => '\n' + code.replace(/\r\n?/g, '\n') + '\n');
 const crypto = require('crypto');

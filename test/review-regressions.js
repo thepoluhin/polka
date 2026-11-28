@@ -373,7 +373,7 @@ async function run() {
     assert.equal(await sideText.inputValue(), 'После');
     assert.ok((await sideText.boundingBox()).x > (await figure.boundingBox()).x + (await figure.boundingBox()).width);
     await figure.click({ button: 'right' });
-    assert.deepEqual(await page.locator('#pad-context button').allTextContents(), ['Копировать', 'Вставить']);
+    assert.deepEqual(await page.locator('#pad-context button').allTextContents(), ['Копировать', 'Вставить', 'Ссылка на место в книге']);
     await page.evaluate(async () => {
       await window.__pad.close();
       await window.__pad.open();
@@ -614,8 +614,9 @@ async function run() {
     assert.equal(await paperSwatches.count(), 8);
     await page.getByRole('button', { name: 'Угольный', exact: true }).click();
     assert.equal(await page.locator('#pad-sheet').getAttribute('data-pad-tone'), 'dark');
-    assert.equal(await page.getByRole('button', { name: 'Сливочные', exact: true }).getAttribute('aria-pressed'), 'true');
-    assert.ok(await page.getByRole('button', { name: 'Тёмно-синие', exact: true }).isDisabled());
+    assert.equal(await page.getByRole('button', { name: 'Тёмно-синие', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.ok(await page.getByRole('button', { name: 'Тёмно-синие', exact: true }).isEnabled());
+    assert.equal(await page.locator('#pad-sheet').evaluate((el) => getComputedStyle(el).color), 'rgb(32, 56, 88)');
     await page.getByRole('button', { name: 'Слоновая кость', exact: true }).click();
     assert.equal(await page.getByRole('button', { name: 'Тёмно-синие', exact: true }).getAttribute('aria-pressed'), 'true');
     await page.evaluate(() => document.getElementById('btn-settings').click());

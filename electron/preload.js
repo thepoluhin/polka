@@ -4,6 +4,9 @@ contextBridge.exposeInMainWorld('shelf', {
   bootstrap: call('bootstrap'),
   pickFolder: call('pick-folder'),
   pickFile: call('pick-file'),
+  releaseFile: call('release-file'),
+  fileInLibrary: call('file-in-library'),
+  moveBook: call('move-book'),
   scan: call('scan'),
   read: call('read'),
   bookHash: call('book-hash'),
@@ -38,10 +41,10 @@ contextBridge.exposeInMainWorld('shelf', {
   dataWrite: call('data-write'),
   obsidianGraph: call('obsidian-graph'),
   // путь к перетащенному в окно файлу: только для настоящих файлов с диска — и сразу разрешаем его чтение
-  pathOf: (file) => {
+  pathOf: async (file) => {
     let p = null;
     try { p = webUtils.getPathForFile(file); } catch (e) { p = null; }
-    if (p) ipcRenderer.invoke('allow-dropped', p);
+    if (p) await ipcRenderer.invoke('allow-dropped', p);
     return p || null;
   },
 });
