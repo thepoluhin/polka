@@ -1348,7 +1348,9 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 }
 @media (max-width: 620px) {
   .pad-spread-heading {
-    grid-template: "back action" auto "title title" auto "meta meta" auto / repeat(2, minmax(0, 1fr));
+    grid-template-areas: "back action" "title title" "meta meta";
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto auto;
     row-gap: 6px;
   }
 }
