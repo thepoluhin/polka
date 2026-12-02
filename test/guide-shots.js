@@ -139,7 +139,7 @@ async function selectExcerpt(page) {
     range.selectNodeContents(p);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
-    p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
   });
   await page.locator('#sel-bar').waitFor();
 }

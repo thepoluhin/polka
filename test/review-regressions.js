@@ -373,7 +373,8 @@ async function run() {
     assert.equal(await sideText.inputValue(), 'После');
     assert.ok((await sideText.boundingBox()).x > (await figure.boundingBox()).x + (await figure.boundingBox()).width);
     await figure.click({ button: 'right' });
-    assert.deepEqual(await page.locator('#pad-context button').allTextContents(), ['Копировать', 'Вставить']);
+    assert.equal(await page.locator('.nr-toolbar [data-command=book]').count(), 1);
+    assert.equal(await page.locator('.nr-toolbar :is([data-command=copy],[data-command=paste])').count(), 0);
     await page.evaluate(async () => {
       await window.__pad.close();
       await window.__pad.open();
@@ -438,18 +439,29 @@ async function run() {
     assert.ok(await currentBook.isVisible(), 'The notebook cover is not an opening control');
     await currentBook.getByRole('button', { name: 'Открыть блокнот', exact: true }).click();
     const spread = page.locator('#pads .pad-spread');
+    const baselines = await page.locator('#pads .pad-spread-heading').evaluate((header) =>
+      ['.po-back', '.po-t', '.po-action'].map((selector) => {
+        const item = header.querySelector(selector);
+        const probe = document.createElement('span');
+        probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+        item.prepend(probe);
+        const y = probe.getBoundingClientRect().top;
+        probe.remove();
+        return y;
+      }));
+    assert.ok(Math.max(...baselines) - Math.min(...baselines) < 1, 'Spread actions and title share a text baseline');
     assert.equal(await spread.locator('.pad-sheet').count(), 2);
     assert.equal(await spread.locator('.pad-spread-binding i').count(), 19);
     assert.equal(await spread.locator('.pad-sheet').evaluateAll(([left, right]) =>
       right.getBoundingClientRect().left - left.getBoundingClientRect().right), 0);
     assert.deepEqual(await spread.locator('.pf-n:visible').allTextContents(), ['1']);
-    assert.equal(await spread.locator('textarea:visible:not([readonly])').count(), 0);
+    assert.equal(await spread.locator('[contenteditable=true]:visible').count(), 1);
     assert.equal(await spread.locator('.pad-resize').count(), 0);
     assert.deepEqual(await spread.locator('.pad-sheet').evaluateAll((sheets) => sheets.map((sheet) => sheet.dataset.padRule)), ['dots', 'dots']);
     const turn = page.locator('.pad-turn-overlay');
     const turningLeaf = turn.locator('.flip-slot').last();
     const checkTurningPicture = async (face, portion, name) => {
-      await turningLeaf.locator(face + ' .pad-image canvas').waitFor();
+      await turningLeaf.locator(face + ' .nr-image-frame canvas').waitFor();
       await page.waitForFunction(() => document.querySelector('.pad-turn-overlay .flip-slot:nth-child(2)')?.getAnimations().length > 0);
       await turn.evaluate((overlay, portion) => {
         for (const animation of overlay.getAnimations({ subtree: true })) {
@@ -458,7 +470,7 @@ async function run() {
         }
       }, portion);
       assert.notEqual(await turningLeaf.evaluate((leaf) => getComputedStyle(leaf).transform), 'none');
-      assert.ok(await turningLeaf.locator(face + ' .pad-image canvas').evaluate((canvas) =>
+      assert.ok(await turningLeaf.locator(face + ' .nr-image-frame canvas').evaluate((canvas) =>
         canvas.getContext('2d').getImageData(Math.floor(canvas.width / 4), Math.floor(canvas.height / 4), 1, 1).data[3] > 0));
       assert.equal(await turn.locator('.pad-spread-binding i').count(), 19);
       if (process.env.POLKA_SPREAD_SCREENSHOTS) {
@@ -467,23 +479,23 @@ async function run() {
       }
       await turn.evaluate((overlay) => overlay.getAnimations({ subtree: true }).forEach((animation) => animation.play()));
     };
-    await page.getByRole('button', { name: 'Следующий разворот' }).press('ArrowRight');
+    await spread.press('ArrowRight');
     await turningLeaf.waitFor();
     assert.equal(await turn.getAttribute('data-turning'), 'right');
     assert.equal(await turningLeaf.locator('.fs-front .pad-sheet').getAttribute('aria-label'), 'Правый лист');
     await checkTurningPicture('.fs-back', .55, 'spread-forward');
     assert.deepEqual(await spread.locator('.pf-n:visible').allTextContents(), ['2', '3']);
-    assert.equal(await spread.locator('.pad-ta:visible').last().inputValue(), 'Третий лист для проверки разворота');
+    assert.equal(await spread.locator('.nr-body .nr-field:visible').last().textContent(), 'Третий лист для проверки разворота');
     await turn.waitFor({ state: 'detached' });
-    const zoomable = spread.getByRole('button', { name: 'Увеличить картинку' });
-    await zoomable.click();
+    const zoomable = spread.locator('.nr-body .nr-image-frame');
+    await zoomable.dblclick();
     await page.locator('#zoom').waitFor();
     assert.equal(await page.locator('#zoom-img').evaluate((img) => img.naturalWidth), 60);
     await page.keyboard.press('ArrowRight');
     assert.deepEqual(await spread.locator('.pf-n:visible').allTextContents(), ['2', '3']);
     await page.keyboard.press('Escape');
     assert.ok(await page.locator('#zoom').isHidden());
-    await spread.locator('.pad-ta:visible').first().press('ArrowLeft');
+    await spread.press('ArrowLeft');
     await turningLeaf.waitFor();
     assert.equal(await turn.getAttribute('data-turning'), 'left');
     assert.equal(await turningLeaf.locator('.fs-front .pad-sheet').getAttribute('aria-label'), 'Левый лист');
@@ -493,7 +505,7 @@ async function run() {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.keyboard.press('ArrowRight');
     assert.equal(await turn.count(), 0);
-    assert.equal(await spread.locator('.pad-ta:visible').last().inputValue(), 'Третий лист для проверки разворота');
+    assert.equal(await spread.locator('.nr-body .nr-field:visible').last().textContent(), 'Третий лист для проверки разворота');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     assert.equal(await page.evaluate(() => localStorage.getItem('polka.pads')), recordedPad);
     await page.getByRole('button', { name: '← Все блокноты' }).click();
@@ -506,7 +518,7 @@ async function run() {
     assert.deepEqual(await spread.locator('.pf-n:visible').allTextContents(), ['1']);
     await page.locator('#search').press('ArrowRight');
     assert.deepEqual(await spread.locator('.pf-n:visible').allTextContents(), ['1']);
-    await page.getByRole('button', { name: 'Следующий разворот' }).press('ArrowRight');
+    await spread.press('ArrowRight');
     assert.deepEqual(await spread.locator('.pf-n:visible').allTextContents(), ['2', '3']);
     const leftEntry = JSON.parse(recordedPad)[id].pages[1];
     const resumeFromPad = { ch: 1, off: 1250 };
@@ -535,9 +547,9 @@ async function run() {
       document.getElementById('btn-back').click();
     }, { id, continuousPad });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.getByRole('button', { name: 'Следующий разворот' }).click();
-    const thirdLeaf = spread.locator('.pad-ta:visible').first();
-    const selectedExcerpt = (await thirdLeaf.inputValue()).slice(0, 28);
+    await spread.press('ArrowRight');
+    const thirdLeaf = spread.locator('.nr-body .nr-field:visible').first();
+    const selectedExcerpt = (await thirdLeaf.textContent()).slice(0, 28);
     assert.ok(selectedExcerpt.length > 0 && !continuousPad.startsWith(selectedExcerpt));
     await page.getByRole('button', { name: 'Открыть книгу →' }).click();
     await page.waitForFunction(() => window.__pad.editor() && !window.__polka.R.opening);
@@ -614,8 +626,9 @@ async function run() {
     assert.equal(await paperSwatches.count(), 8);
     await page.getByRole('button', { name: 'Угольный', exact: true }).click();
     assert.equal(await page.locator('#pad-sheet').getAttribute('data-pad-tone'), 'dark');
-    assert.equal(await page.getByRole('button', { name: 'Сливочные', exact: true }).getAttribute('aria-pressed'), 'true');
-    assert.ok(await page.getByRole('button', { name: 'Тёмно-синие', exact: true }).isDisabled());
+    assert.equal(await page.getByRole('button', { name: 'Тёмно-синие', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.ok(await page.getByRole('button', { name: 'Тёмно-синие', exact: true }).isEnabled());
+    assert.equal(await page.locator('#pad-sheet').evaluate((el) => getComputedStyle(el).color), 'rgb(32, 56, 88)');
     await page.getByRole('button', { name: 'Слоновая кость', exact: true }).click();
     assert.equal(await page.getByRole('button', { name: 'Тёмно-синие', exact: true }).getAttribute('aria-pressed'), 'true');
     await page.evaluate(() => document.getElementById('btn-settings').click());
@@ -728,6 +741,114 @@ async function run() {
     await guidePage.keyboard.press('Control+n');
     await pad.waitFor({ state: 'hidden' });
     await guidePage.close();
+    await page.locator('#btn-back').evaluate((button) => button.click());
+    await page.locator('[data-view="books"]').click();
+    await page.locator('[data-view="pads"]').click();
+    await page.locator('[data-new-pad]').click();
+    await page.locator('#own-pad-title').fill('Заметки о чтении');
+    await page.locator('#pad-options-dialog [data-option="cover"][data-value="sage"]').click();
+    await page.locator('#pad-options-dialog [type="submit"]').click();
+    const field = page.locator('#pads .nr-body [contenteditable=true]');
+    await field.pressSequentially('My notebook quote');
+    await field.press('Control+a');
+    assert.equal(await page.locator('.nr-toolbar').count(), 0);
+    await field.click({ button: 'right' });
+    await page.locator('.nr-toolbar [data-command="quote"]').click();
+    assert.equal(await field.locator('.nr-quote').textContent(), 'My notebook quote');
+    await field.press('End');
+    await field.press('Shift+Enter');
+    await field.pressSequentially('Second quoted line');
+    assert.equal(await field.locator('.nr-quote').textContent(), 'My notebook quote\nSecond quoted line');
+    await field.press('Enter');
+    await field.pressSequentially('My own comment');
+    assert.equal(await field.locator('.nr-quote').textContent(), 'My notebook quote\nSecond quoted line');
+    assert.equal(await field.textContent(), 'My notebook quote\nSecond quoted line\nMy own comment');
+    await field.press('Control+a');
+    await field.press('Backspace');
+    await field.evaluate(async (editor) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 60;
+      canvas.height = 30;
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve));
+      const data = new DataTransfer();
+      data.items.add(new File([blob], 'notebook.png', { type: 'image/png' }));
+      editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    const illustration = field.locator('.nr-image-frame');
+    await illustration.locator('img').waitFor();
+    await page.waitForFunction(() => document.querySelector('#pads .nr-body img')?.naturalWidth === 60);
+    await illustration.click();
+    const sizeGrip = await illustration.locator('.nr-image-grip.resize').boundingBox();
+    await page.mouse.move(sizeGrip.x + 6, sizeGrip.y + 6);
+    await page.mouse.down();
+    await page.mouse.move(sizeGrip.x - 70, sizeGrip.y - 34, { steps: 4 });
+    await page.mouse.up();
+    await illustration.click();
+    const rotateGrip = await illustration.locator('.nr-image-grip.rotate').boundingBox();
+    const frame = await illustration.boundingBox();
+    const cx = frame.x + frame.width / 2, cy = frame.y + frame.height / 2;
+    const dx = rotateGrip.x + 6 - cx, dy = rotateGrip.y + 6 - cy;
+    await page.mouse.move(cx + dx, cy + dy);
+    await page.mouse.down();
+    await page.mouse.move(cx - dy, cy + dx, { steps: 5 });
+    await page.mouse.up();
+    await page.locator('#pads [data-pad-back]').click();
+    const own = page.getByRole('button', { name: 'Заметки о чтении' });
+    await own.hover();
+    assert.match(await own.locator('.hb-pad-cover img').evaluate((image) => getComputedStyle(image).filter), /hue-rotate.*drop-shadow/);
+    await own.click();
+    const storedImage = await page.evaluate(() => {
+      const entries = JSON.parse(localStorage.getItem('polka.pads'));
+      const [key] = Object.keys(entries).filter((id) => id.startsWith('own-'));
+      return entries[key].pages.join('\n');
+    });
+    assert.match(storedImage, /polka-pad-image:[a-z0-9]+\/\d+\/(?:8\d|9\d)\)/);
+    const reopenedImage = page.locator('#pads .nr-body .nr-image');
+    if (!(await reopenedImage.count())) await page.locator('#pads .pad-spread').press('ArrowRight');
+    assert.match(await reopenedImage.evaluate((node) => node.style.transform), /rotate\((?:8\d|9\d)deg\)/);
+    await page.locator('#pads [data-pad-back]').click();
+    await own.dragTo(page.locator('[data-pad-stack=""]'));
+    const stack = page.locator('[data-pad-stack]:not([data-pad-stack=""])').last();
+    await stack.click();
+    const tray = page.locator('#pad-stack-pop');
+    assert.equal(await tray.locator('[data-pad]').count(), 1);
+    assert.equal(await tray.locator('[data-close-stack]').count(), 0);
+    await tray.locator('[data-expand-stack]').click();
+    assert.equal(await page.locator('#pads .pads-grid [data-pad]').count(), 1);
+    assert.equal(await page.locator('#pads [data-new-pad]').count(), 0);
+    await page.locator('[data-exit-stack]').click();
+    assert.equal(await page.locator('#pads [data-new-pad]').count(), 1);
+
+    await page.evaluate(async (id) => {
+      const { L, R, openEntry, goTo } = window.__polka;
+      await openEntry(L.entries.find((entry) => entry.id === id));
+      if (R.ch !== 1) await goTo(1, { page: 0 });
+      await window.__pad.open();
+    }, id);
+    const sidebar = page.locator('#pad-sheet');
+    const bookLink = page.locator('.nr-toolbar [data-command=book]');
+    await sidebar.dispatchEvent('contextmenu', { bubbles: true, button: 2, clientX: 900, clientY: 240 });
+    await bookLink.click();
+    const label = page.getByRole('textbox', { name: 'Подпись ссылки', exact: true });
+    assert.equal(await label.inputValue(), '');
+    await label.press('Escape');
+    assert.equal(await sidebar.locator('[data-nr-link]').count(), 0);
+    await sidebar.dispatchEvent('contextmenu', { bubbles: true, button: 2, clientX: 900, clientY: 240 });
+    await bookLink.click();
+    await label.fill('Гл. 12 Стр. 2');
+    await label.press('Enter');
+    const savedLink = sidebar.getByRole('link', { name: 'Гл. 12 Стр. 2', exact: true });
+    const target = new URL(await savedLink.getAttribute('href'));
+    assert.equal(target.searchParams.get('ch'), '1');
+    await page.evaluate(async () => {
+      await window.__pad.close();
+      window.__polka.changeSetting('size', 22);
+      await window.__pad.open();
+      await window.__polka.goTo(2, { page: 0 });
+    });
+    assert.equal(await savedLink.getAttribute('href'), target.href);
+    await savedLink.click();
+    await page.waitForFunction(() => window.__polka.R.ch === 1);
     assert.deepEqual(errors, []);
     console.log('Review regressions passed');
   } finally {

@@ -34,7 +34,7 @@ async function selectText(page, lastParagraph) {
     range.setEnd(end, end.nodeValue.length);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
-    document.getElementById('flow').dispatchEvent(new MouseEvent('mouseup'));
+    document.getElementById('flow').dispatchEvent(new MouseEvent('contextmenu', { button: 2, cancelable: true }));
   }, lastParagraph);
   await page.locator('#sel-bar').waitFor({ state: 'visible' });
 }
@@ -181,6 +181,19 @@ async function run() {
       }
     });
     assert.deepEqual(longMetadata, { type: 'image/png', truncatedLines: 2 });
+    await page.locator('#btn-back').evaluate((button) => button.click());
+    await page.locator('[data-view="notebook"]').click();
+    assert.ok(await page.locator('#reader').isHidden());
+    const storedQuote = page.getByRole('button', { name: 'Поделиться цитатой' });
+    await storedQuote.click();
+    await page.waitForFunction(() => window.lastQuoteCard.text.replace(/\u00a0/g, ' ') === 'Текст изменили в дневнике');
+    assert.equal(await page.evaluate(() => window.lastQuoteCard.title), expected.title);
+    assert.ok(await page.locator('#reader').isHidden());
+    await page.locator('#btn-lib-settings').click();
+    await page.locator('#set-tags').click();
+    await page.locator('#tp-list .tp-color').click();
+    await page.locator('#tp-list [data-tag-color="4"]').click();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('polka.tagColors'))['личное']), 4);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
