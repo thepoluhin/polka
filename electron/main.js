@@ -381,6 +381,10 @@ const guideFile = () => path.join(__dirname, 'guide.fb2');
 handle('guide-stat', async () => { try { const s = await fs.promises.stat(guideFile()); return { size: s.size }; } catch (err) { return null; } });
 handle('guide-read', () => fs.promises.readFile(guideFile()));
 handle('initial-url', () => { const u = pendingUrl; pendingUrl = null; return u; });
+handle('open-default-apps', () => {
+  const build = Number(require('node:os').release().split('.')[2]);
+  return shell.openExternal('ms-settings:defaultapps' + (build >= 22000 ? '?registeredAppUser=Polka' : ''));
+});
 handle('open-external', (e, url) => { if (/^https:/.test(String(url))) shell.openExternal(url); });
 
 // ---------- сеть: только переводчик и Википедия/Викисловарь ----------

@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('shelf', {
   stat: call('stat'),
   initialFile: call('initial-file'),
   openExternal: call('open-external'),
+  openDefaultApps: call('open-default-apps'),
   toggleFullscreen: () => ipcRenderer.invoke('fullscreen'),
   setFullscreen: (on) => ipcRenderer.invoke('fullscreen', !!on),
   onFullscreen: (cb) => ipcRenderer.on('fs-changed', (e, on) => cb(on)),

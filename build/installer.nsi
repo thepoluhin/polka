@@ -39,9 +39,7 @@ Var Q2
 Var A2
 Var Q3
 Var A3
-Var SetupDefaultApps
 Var SetupDesktopShortcut
-Var SetupDefaultAppsCheckbox
 Var SetupDesktopShortcutCheckbox
 Var QFont
 Var QFontBig
@@ -150,7 +148,6 @@ Function QuoteBlock
 FunctionEnd
 
 Function .onInit
-  StrCpy $SetupDefaultApps ${BST_CHECKED}
   StrCpy $SetupDesktopShortcut ${BST_CHECKED}
   ; три разные случайные цитаты: начало и шаг 1–3 (цитат 7 — простое число, номера не повторяются)
   System::Call 'kernel32::GetTickCount()i.r0'
@@ -201,7 +198,6 @@ ShowInstDetails nevershow
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW InstShow
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE FinishLeave
 !insertmacro MUI_PAGE_FINISH
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "«Полка» будет полностью удалена с компьютера вместе с её данными: библиотекой, местом чтения, закладками, цитатами и заметками в программе.$\r$\nПапка «Читательский дневник» и сами книги не удаляются."
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -211,11 +207,7 @@ ShowInstDetails nevershow
 Function WelcomeShow
   GetDlgItem $0 $HWNDPARENT 1
   SendMessage $0 ${WM_SETTEXT} 0 "STR:Установить"
-  ${NSD_CreateCheckbox} 121u 90u 195u 12u "Настроить «Полку» как приложение по умолчанию"
-  Pop $SetupDefaultAppsCheckbox
-  ${NSD_SetState} $SetupDefaultAppsCheckbox $SetupDefaultApps
-  SetCtlColors $SetupDefaultAppsCheckbox "202020" "FFFFFF"
-  ${NSD_CreateCheckbox} 121u 105u 195u 12u "Создать ярлык на рабочем столе"
+  ${NSD_CreateCheckbox} 121u 95u 195u 12u "Создать ярлык на рабочем столе"
   Pop $SetupDesktopShortcutCheckbox
   ${NSD_SetState} $SetupDesktopShortcutCheckbox $SetupDesktopShortcut
   SetCtlColors $SetupDesktopShortcutCheckbox "202020" "FFFFFF"
@@ -240,7 +232,6 @@ Function WelcomeShow
 FunctionEnd
 
 Function WelcomeLeave
-  ${NSD_GetState} $SetupDefaultAppsCheckbox $SetupDefaultApps
   ${NSD_GetState} $SetupDesktopShortcutCheckbox $SetupDesktopShortcut
 FunctionEnd
 
@@ -294,16 +285,6 @@ Function FinishShow
   System::Call 'user32::SetWindowPos(p $R0, p 0, i R5, i R9, i 0, i 0, i 0x15)'
 FunctionEnd
 
-Function FinishLeave
-  ${If} $SetupDefaultApps == ${BST_CHECKED}
-    ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
-    ${If} $0 >= 22000
-      ExecShell "open" "ms-settings:defaultapps?registeredAppUser=Polka"
-    ${Else}
-      ExecShell "open" "ms-settings:defaultapps"
-    ${EndIf}
-  ${EndIf}
-FunctionEnd
 
 ; закрыть запущенную «Полку» штатно (она успеет сохранить место чтения); принудительно — только если не закрылась за 10 с
 !macro CLOSE_POLKA UN

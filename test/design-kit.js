@@ -150,7 +150,7 @@ async function selectText(page, start, len) {
     }
     return null;
   }, [start, len]);
-  if (r) { await page.mouse.move(r.x, r.y); await page.evaluate(() => document.getElementById('flow').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))); await page.waitForTimeout(350); }
+  if (r) { await page.mouse.move(r.x, r.y); await page.evaluate(() => document.getElementById('flow').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))); await page.waitForTimeout(350); }
   return r;
 }
 
