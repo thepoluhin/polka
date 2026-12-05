@@ -885,6 +885,7 @@
     const act = el.dataset.act, list = shelves();
     if (act === 'archive') { archiveItem('book', el.dataset.book); return; }
     if (act === 'restore-archive') { restoreArchivedItem(el.dataset.archiveKind, el.dataset.archiveId); return; }
+    if (act === 'delete-pad') { confirmPadDeletion(el.dataset.archiveId); return; }
     if (act === 'later' || act === 'done') setBookStatus(el.dataset.book, act);
     else if (act === 'toggle') {
       const sh = list.find((x) => x.id === el.dataset.shelf); if (!sh) return;
@@ -1039,7 +1040,7 @@
     // «Лист»: у страницы поля сверху и снизу, как в книге (снизу чуть больше)
     const sheet = S.focus === 'sheet';
     let insT = sheet ? 54 : 0, insB = sheet ? 58 : 0;
-    const W = stage.clientWidth;
+    const W = sheet ? reader.clientWidth : stage.clientWidth;
     let H = stage.clientHeight - insT - insB;
     if (sheet) {
       // высота — ровно под целое число строк, остаток поровну сверху и снизу (иначе внизу пусто на полстроки)
@@ -1048,8 +1049,7 @@
       H = Math.ceil(lines * lh) + 1;
     }
     // у «Листа» поля стола по бокам шире, чтобы лист не уходил под кнопки панели
-    const withPad = reader.classList.contains('pad-on');
-    const side = W < 700 ? 22 : sheet && W >= 900 ? (withPad ? 68 : 150) : 56;
+    const side = W < 700 ? 22 : sheet && W >= 900 ? 150 : 56;
     let cols = S.cols === 'auto' ? (W >= 1180 ? 2 : 1) : S.cols === 'scroll' ? 1 : +S.cols;
     if (W < 820 || S.focus === 'sheet') cols = 1;
     const gap = cols === 2 ? Math.round(Math.max(72, Math.min(120, W * 0.07))) : 60;
@@ -1078,8 +1078,7 @@
     viewport.style.marginLeft = -Math.round(g.vw / 2) - hp + 'px';
     viewport.style.paddingLeft = viewport.style.paddingRight = hp ? hp + 'px' : '';
     // «Лист»: светлый лист под колонкой текста
-    const sw = g.vw + 2 * Math.round(Math.max(48, Math.min(84, g.vw * 0.11)));
-    const sheetWidth = reader.classList.contains('pad-on') ? Math.min(g.W, Math.max(sw, g.W - (g.W >= 900 ? 50 : 28))) : sw;
+    const sheetWidth = Math.min(g.W, g.vw + 2 * Math.round(Math.max(48, Math.min(84, g.vw * 0.11))));
     $('sheet').style.width = sheetWidth + 'px'; $('sheet').style.marginLeft = -Math.round(sheetWidth / 2) + 'px';
     reader.style.setProperty('--sheet-w', sheetWidth + 'px');
     reader.style.setProperty('--text-w', g.vw + 'px'); // строка состояния — по ширине текста
@@ -5023,12 +5022,14 @@
     const q = normQ(ARCH.query.trim());
     const cards = archiveBooks.concat(archivePads).filter((item) => !q || normQ(item.title + ' ' + item.author + ' ' + (item.body || '')).includes(q));
     cards.sort((a, b) => (b.t || 0) - (a.t || 0) || a.title.localeCompare(b.title, 'ru'));
-    box.innerHTML = '<div class="pads-head"><h2>Архив</h2></div>' + (cards.length ? '<div class="archive-grid">' + cards.map((item) => {
-      const subtitle = item.kind === 'pad' ? 'Блокнот' : item.author;
-      const cover = item.kind === 'pad' ? padCoverHtml(item.id, '') : coverHtml(item.m, item.e.name);
+    box.innerHTML = '<div class="pads-head"><h2>Архив</h2></div>' + (cards.length ? '<div class="pads-grid">' + cards.map((item) => {
+      const open = item.kind === 'pad'
+        ? '<button type="button" class="padc archive-pad-open" data-archive-open aria-label="' + esc('Блокнот: ' + item.title) + '" title="' + esc(item.title) + '">' +
+          padCardArt(item.id, item.title, item.author) + '<span class="archive-subtitle">Блокнот</span></button>'
+        : '<button type="button" class="archive-open" data-archive-open><span class="archive-art" aria-hidden="true">' + coverHtml(item.m, item.e.name) + '</span>' +
+          '<span class="archive-title">' + esc(item.title) + '</span><span class="archive-subtitle">' + esc(item.author) + '</span></button>';
       return '<article class="archive-card" data-archive-id="' + esc(item.id) + '" data-archive-kind="' + item.kind + '">' +
-        '<button type="button" class="archive-open" data-archive-open><span class="archive-art" aria-hidden="true">' + cover + '</span>' +
-        '<span class="archive-title">' + esc(item.title) + '</span><span class="archive-subtitle">' + esc(subtitle) + '</span></button>' +
+        open +
         '<button type="button" class="archive-menu" data-archive-menu aria-label="Действия: ' + esc(item.title) + '">⋯</button></article>';
     }).join('') + '</div>' : '<p class="nothing">' + (q ? 'Ничего не найдено' : 'Архив пока пуст') + '</p>');
   }
@@ -5040,7 +5041,8 @@
 
   function archiveMenu(card, x, y) {
     const { archiveId, archiveKind } = card.dataset;
-    openCtx('<button data-act="restore-archive" data-archive-kind="' + esc(archiveKind) + '" data-archive-id="' + esc(archiveId) + '">Вернуть из архива</button>', x, y);
+    openCtx('<button data-act="restore-archive" data-archive-kind="' + esc(archiveKind) + '" data-archive-id="' + esc(archiveId) + '">Вернуть из архива</button>' +
+      (archiveKind === 'pad' ? '<button data-act="delete-pad" data-archive-id="' + esc(archiveId) + '">Удалить блокнот</button>' : ''), x, y);
     $('ctx-menu').querySelector('button').focus();
   }
 
@@ -6436,11 +6438,82 @@
   const PADV = { open: null, query: '', spread: null };
   const padArrangement = () => LS.get('padArrangement', { order: [], stacks: [] });
 
+  function confirmPadDeletion(id) {
+    closeCtx();
+    const own = ownNotebook(id), record = padOf(id);
+    if (!own && padEmpty(record)) return;
+    const dialog = $('pad-delete-dialog');
+    const cancel = $('pad-delete-cancel'), confirm = $('pad-delete-confirm'), error = $('pad-delete-error');
+    const title = own?.title || L.metas[id]?.title || record?.title || 'Без названия';
+    const linkedDiary = !own && native?.noteRead;
+    $('pad-delete-message').textContent = 'Записи блокнота «' + title + '» будут удалены без возможности восстановления.' +
+      (linkedDiary ? ' В дневнике будет удалён раздел «Блокнот», если он есть.' : '');
+    error.hidden = true;
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = (event) => { if (confirm.disabled) event.preventDefault(); };
+    confirm.onclick = async () => {
+      confirm.disabled = cancel.disabled = true;
+      error.hidden = true;
+      try {
+        if (linkedDiary) await serial(async () => {
+          const ctx = padCtxFor(id);
+          const path = await bookNotePath(ctx, false);
+          if (!path) return;
+          const md = await readNoteForUpdate(path);
+          if (!noteBelongs(md, id)) throw new Error('Файл дневника относится к другой книге');
+          const lines = md.split('\n');
+          const range = padRange(lines.map((line) => line.replace(/\r$/, '')));
+          if (range) {
+            lines.splice(range.at, range.after - range.at);
+            await native.noteWrite(path, lines.join('\n'));
+          }
+        });
+        const { order, stacks } = padArrangement();
+        const remainingStacks = stacks.map((stack) => stack.ids.includes(id)
+          ? { ...stack, ids: stack.ids.filter((member) => member !== id) } : stack)
+          .filter((stack, index) => stack.ids.length || !stacks[index].ids.length);
+        if (!LS.set('padArrangement', { order: order.filter((member) => member !== id), stacks: remainingStacks })) {
+          throw new Error('Не удалось сохранить состав стопок');
+        }
+        for (const key of ['archivedPads', 'padOptions', 'pads', 'ownNotebooks']) {
+          const entries = LS.get(key, {});
+          if (!Object.hasOwn(entries, id)) continue;
+          delete entries[id];
+          if (!LS.set(key, entries)) throw new Error('Не удалось сохранить данные блокнотов');
+        }
+        if (!remainingStacks.some((stack) => stack.id === PADV.fullStack)) PADV.fullStack = null;
+        dialog.close();
+        renderLibrary();
+        toast('Блокнот удалён');
+      } catch (cause) {
+        console.warn(cause);
+        error.textContent = 'Не удалось удалить блокнот. ' + cause.message;
+        error.hidden = false;
+      } finally {
+        confirm.disabled = cancel.disabled = false;
+      }
+    };
+    dialog.showModal();
+  }
+
   function padCoverHtml(id, caption) {
     const cover = ownNotebook(id)?.cover;
     return '<span class="padc-art' + (cover ? ' pad-own-cover' : '') + '" data-cover="' +
       esc(Object.hasOwn(PAD_COVERS, cover) ? cover : 'kraft') + '" aria-hidden="true">' +
       notebookCover(false, caption) + '</span>';
+  }
+
+  function padCardArt(id, title, author) {
+    const own = ownNotebook(id);
+    const caption = '<span class="padc-imprint"><span class="padc-t">' + esc(title) + '</span>' +
+      (!own && author ? '<span class="padc-a">' + esc(author) + '</span>' : '') + '</span>';
+    if (own) return padCoverHtml(id, caption);
+    const cover = L.metas[id]?.cover;
+    const [tone, shade] = PALETTE[hash(title) % PALETTE.length];
+    const book = cover
+      ? '<img class="padc-book" src="' + esc(cover) + '" alt="" loading="lazy" draggable="false">'
+      : '<span class="padc-book" style="background:linear-gradient(155deg,' + tone + ',' + shade + ')"></span>';
+    return '<span class="padc-art" aria-hidden="true">' + book + notebookCover(false, caption) + '</span>';
   }
 
   function editOwnNotebook(id) {
@@ -6764,16 +6837,10 @@
     box.innerHTML = '<div class="pads-head pad-list-head">' + (expanded ? '<button class="po-back" data-exit-stack>← Все блокноты</button>' : '') +
       '<h2>' + esc(expanded?.title || 'Блокноты') + '<span>' + (q || expanded ? list.length : ids.length) + '</span></h2></div>' +
       (list.length || canCreate ? '<div class="pads-grid">' + list.map((id) => {
-        const name = title(id), who = author(id), meta = L.metas[id];
-        const [tone, shade] = PALETTE[hash(name) % PALETTE.length];
-        const book = meta?.cover
-          ? '<img class="padc-book" src="' + esc(meta.cover) + '" alt="" loading="lazy" draggable="false">'
-          : '<span class="padc-book" style="background:linear-gradient(155deg,' + tone + ',' + shade + ')"></span>';
+        const name = title(id), who = author(id);
         const label = esc(who ? name + ' — ' + who : name);
-        const caption = '<span class="padc-imprint"><span class="padc-t">' + esc(name) + '</span>' +
-          (who ? '<span class="padc-a">' + esc(who) + '</span>' : '') + '</span>';
         return '<button type="button" draggable="' + !q + '" class="padc" data-pad="' + esc(id) + '" aria-label="' + label + '" title="' + label + '">' +
-          (own[id] ? padCoverHtml(id, caption) : '<span class="padc-art" aria-hidden="true">' + book + notebookCover(false, caption) + '</span>') + '</button>';
+          padCardArt(id, name, who) + '</button>';
       }).join('') + create + '</div>' : q ? '<p class="nothing">Ничего не найдено</p>' : '<p class="nothing">В стопке пока нет блокнотов</p>') + piles;
   }
 
@@ -6900,7 +6967,8 @@
         (group ? action('remove', 'Вынуть из стопки') : '') +
         (index > 0 ? action('before', 'Переместить раньше', siblings[index - 1].dataset.pad) : '') +
         (index >= 0 && index + 1 < siblings.length ? action('after', 'Переместить позже', siblings[index + 1].dataset.pad) : '') +
-        action('archive', 'В архив') : action('rename', 'Переименовать стопку') + action('unpile', 'Разобрать стопку');
+        action('archive', 'В архив') + action('delete', 'Удалить блокнот') :
+        action('rename', 'Переименовать стопку') + action('unpile', 'Разобрать стопку');
       menu.hidden = false;
       const rect = card.getBoundingClientRect();
       menu.style.left = Math.max(8, Math.min(event.clientX || rect.left, innerWidth - menu.offsetWidth - 8)) + 'px';
@@ -6912,6 +6980,7 @@
         menu.hidden = true;
         if (command.dataset.command === 'style') { editOwnNotebook(id); return; }
         if (command.dataset.command === 'archive') { archiveItem('pad', id); return; }
+        if (command.dataset.command === 'delete') { card.focus(); confirmPadDeletion(id); return; }
         if (command.dataset.command === 'rename') { openStackNameDialog(stackId); return; }
         if (['before', 'after'].includes(command.dataset.command)) { movePadCard(id, command.dataset.to, command.dataset.command === 'after'); return; }
         if (command.dataset.command === 'new') { movePadCard(id, 'new'); return; }
@@ -6929,11 +6998,12 @@
     });
   }
   document.addEventListener('pointerdown', (event) => {
+    if ($('pad-delete-dialog').open) return;
     if (!event.target.closest('#pad-list-menu')) $('pad-list-menu').hidden = true;
     if (event.button === 0 && !event.target.closest('#pad-stack-pop, #pad-list-menu, [data-pad-stack]')) closePadStack();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || $('pad-delete-dialog').open) return;
     if (!$('pad-list-menu').hidden) { event.stopImmediatePropagation(); $('pad-list-menu').hidden = true; }
     else if (!$('pad-stack-pop').hidden) { event.stopImmediatePropagation(); const stack = PADV.stack; closePadStack(); stack?.focus(); }
     else if (reader.hidden && NB.view === 'pads' && PADV.fullStack && !PADV.open) { event.stopImmediatePropagation(); exitExpandedStack(); }

@@ -333,6 +333,15 @@
 <div class="popover ctx-menu" id="pad-list-menu" hidden></div>
 <section class="popover" id="pad-stack-pop" role="region" aria-label="Стопка блокнотов" hidden></section>
 <dialog id="pad-options-dialog" aria-labelledby="pad-options-heading"></dialog>
+<dialog class="reader-choice pad-delete" id="pad-delete-dialog" aria-labelledby="pad-delete-heading" aria-describedby="pad-delete-message">
+  <h2 id="pad-delete-heading">Удалить блокнот?</h2>
+  <p id="pad-delete-message"></p>
+  <div class="reader-choice-actions">
+    <button class="reader-choice-action link-btn" id="pad-delete-cancel" type="button" autofocus>Отмена</button>
+    <button class="reader-choice-action primary-btn" id="pad-delete-confirm" type="button">Удалить</button>
+  </div>
+  <p class="reader-choice-error" id="pad-delete-error" role="alert" hidden></p>
+</dialog>
 <div class="stk-tip" id="stk-tip" hidden></div>
 <div class="popover lib-settings" id="lib-settings" hidden>
   <div class="ls-title">Настройки</div>
@@ -412,6 +421,7 @@
         <p><b>Блокноты</b> открываются разворотом. «Новый блокнот» создаёт отдельную тетрадь с выбранным оформлением. Перетаскивайте карточки, чтобы менять порядок, или положите блокнот на стопку либо её серый оттиск.</p>
         <p><b>Оформление.</b> Самостоятельный блокнот открывается сразу на двух листах. Пишите прямо на развороте. Выделите текст и щёлкните правой кнопкой, чтобы открыть оформление. Действуют <kbd>Ctrl</kbd><kbd>B</kbd>, <kbd>Ctrl</kbd><kbd>I</kbd> и <kbd>Ctrl</kbd><kbd>U</kbd>. После цитаты нажмите <kbd>Enter</kbd>, чтобы продолжить обычным текстом. <kbd>Shift+Enter</kbd> добавляет строку внутри цитаты. В боковом блокноте выберите значок закладки по правому клику и введите подпись ссылки на место в книге. Для перехода достаточно щелчка. Перелистывайте блокнот клавишами Page Up и Page Down, а когда курсор вне текста, также стрелками.</p>
         <p><b>Архив</b> собирает убранные книги и блокноты. Действие «В архив» или «Вернуть из архива» применяется к выбранной карточке. Связанные записи и цитаты остаются в своих разделах.</p>
+        <p>Чтобы удалить блокнот вместе с записями, щёлкните его карточку правой кнопкой и выберите «Удалить блокнот». Для блокнота книги удаляется и раздел синхронизированного дневника.</p>
       </section>
       <section id="h-read"><h2>Чтение</h2>
         <p><b>Листать</b> — стрелками <kbd>←</kbd><kbd>→</kbd>, колесом мыши или кликом по полю слева и справа от текста. Перетащить по тексту — выделить.</p>

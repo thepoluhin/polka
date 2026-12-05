@@ -1132,12 +1132,14 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 [data-theme="sepia"] { --pad-paper: #fdfaf2; }
 [data-theme="dusk"], [data-theme="night"], [data-theme="black"] { --pad-paper: #bfb6a1; --pad-ink: #24201a; --pad-mute: #6f6756; }
 #reader { --pad-base-width: 360px; --pad-right: 20px; --pad-gap: 14px; --pad-max-width: max(var(--pad-base-width), min(560px, 100vw - 460px)); --pad-width: clamp(236px, var(--pad-custom-width, var(--pad-base-width)), var(--pad-max-width)); }
-#reader.pad-on { --pad-inset: calc(var(--pad-width) + var(--pad-right) + var(--pad-gap)); }
-#reader.pad-on .stage, #reader.pad-on .r-bottom { right: var(--pad-inset); }
+#reader.pad-on { --pad-inset: calc(var(--pad-width) + var(--pad-right) + var(--pad-gap)); --book-inset: var(--pad-inset); }
+/* В узком окне блокнот может перекрыть край листа, сохраняя его геометрию. */
+#reader.pad-on.fx-sheet { --book-inset: min(var(--pad-inset), max(0px, 100% - var(--sheet-w, 100%) - 28px)); }
+#reader.pad-on .stage, #reader.pad-on .r-bottom { right: var(--book-inset); }
 #reader.pad-on .r-title {
   position: absolute;
-  left: calc((100% - var(--pad-inset)) / 2);
-  width: min(var(--text-w, 100%), max(0px, calc(100% - var(--pad-inset) - 200px)));
+  left: calc((100% - var(--book-inset)) / 2);
+  width: min(var(--text-w, 100%), max(0px, calc(100% - var(--book-inset) - 200px)));
   transform: translate(-50%, -50%);
 }
 @media (max-width: 650px) {
@@ -1250,20 +1252,23 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 .pads { margin-top: 22px; }
 .pads-head h2 { font-size: 26px; font-weight: 700; letter-spacing: -.5px; margin: 0; }
 .pads-head h2 span { color: var(--muted); font-weight: 400; font-size: 19px; margin-left: 8px; }
-.pads-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 40px 36px; margin-top: 30px; }
-.archive-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 34px 32px; margin-top: 30px; }
+.pads-grid { --pad-card-width: 248px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 40px 36px; margin-top: 30px; }
 .archive-card { position: relative; min-width: 0; }
 .archive-open { width: 100%; display: grid; justify-items: center; align-content: start; padding: 6px 8px; text-align: center; border-radius: 10px; }
 .archive-art { width: min(220px, 100%); height: 244px; display: grid; place-items: center; margin-bottom: 9px; }
 .archive-art .cover { width: min(148px, 100%); }
-.archive-art .padc-art { width: min(205px, 100%); }
 .archive-title, .archive-subtitle { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .archive-title { font: 600 16px/1.4 "Literata", Georgia, serif; }
 .archive-subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
 .archive-menu { position: absolute; top: 0; right: 0; width: 34px; height: 34px; border-radius: 8px; background: var(--panel-2); color: var(--fg); }
 .archive-open:hover, .archive-menu:hover { background: var(--hover); }
+.archive-card[data-archive-kind="pad"] { width: min(var(--pad-card-width), 100%); }
+.archive-pad-open { width: 100%; justify-items: start; gap: 8px; }
+.archive-pad-open .archive-subtitle { width: 74%; text-align: center; margin: 0; }
+.archive-card[data-archive-kind="pad"] .archive-menu { background: var(--panel); color: var(--muted); }
+.archive-card[data-archive-kind="pad"] .archive-menu:is(:hover, :focus-visible) { background: var(--panel-2); color: var(--fg); }
 .padc { display: grid; align-content: start; text-align: left; position: relative; min-width: 0; }
-.padc-art { display: block; isolation: isolate; position: relative; width: min(248px, 100%); aspect-ratio: 25 / 29; }
+.padc-art { display: block; isolation: isolate; position: relative; width: min(var(--pad-card-width, 248px), 100%); aspect-ratio: 25 / 29; }
 .padc-book { position: absolute; inset: 3% auto auto 39%; width: 55%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 4px 7px 7px 4px; transform: rotate(6deg); box-shadow: var(--cover-shadow); }
 .padc-art .hb-pad-cover { position: absolute; inset: 6% auto auto 0; width: 74%; }
 .padc:hover .hb-pad-cover img, .padc:focus-visible .hb-pad-cover img { filter: var(--cover-filter, brightness(1)) drop-shadow(0 10px 14px rgba(35,21,12,.29)); }
@@ -1273,7 +1278,7 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 .padc-a { position: relative; -webkit-line-clamp: 2; margin-top: 7px; padding-top: 11px; font: 500 11px/1.3 var(--ui-font); letter-spacing: .015em; }
 .padc-a::before { content: ""; position: absolute; left: calc(50% - 13px); top: 2px; width: 26px; height: 5px; background: linear-gradient(currentColor, currentColor) left center / 9px 1px no-repeat, linear-gradient(currentColor, currentColor) right center / 9px 1px no-repeat; opacity: .55; }
 .padc-a::after { content: ""; position: absolute; left: calc(50% - 1.5px); top: 3px; width: 3px; height: 3px; background: currentColor; transform: rotate(45deg); opacity: .7; }
-.pads-open { width: min(910px, 100%); margin: 14px auto 0; padding-bottom: clamp(28px, 5vh, 56px); }
+.pads-open { width: min(1100px, 100%); margin: 14px auto 0; padding-bottom: clamp(28px, 5vh, 56px); }
 .pad-spread { position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: 8px; }
 .pad-spread:focus { outline: none; }
 .pad-spread { --pad-drop-shadow: rgba(40, 29, 20, .34); --pad-gutter-shadow: color-mix(in srgb, var(--pad-ink) 28%, transparent); --pad-paper-edge: color-mix(in srgb, var(--pad-ink) 14%, transparent); }
@@ -1285,7 +1290,7 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
   box-shadow: inset 0 0 0 .6px #67472694, 0 17px 36px -20px var(--pad-drop-shadow);
 }
 .pad-spread::after { left: 50%; right: -6px; border-radius: 0 10px 10px 0; }
-.pad-sheet.spread-leaf[data-pad-rule] { --pad-top: 44px; --pad-side: clamp(18px, 4vw, 50px); --pad-bottom: 52px; height: clamp(300px, 100vh - 316px, 682px); animation: none; background-image: linear-gradient(152deg, rgba(255, 250, 229, .15), transparent 62%, rgba(116, 80, 42, .035)); background-size: 100% 100%; background-position: 0 0; }
+.pad-sheet.spread-leaf[data-pad-rule] { --pad-top: 44px; --pad-side: clamp(18px, 4vw, 50px); --pad-bottom: 52px; height: clamp(300px, 100vh - 304px, 824px); animation: none; background-image: linear-gradient(152deg, rgba(255, 250, 229, .15), transparent 62%, rgba(116, 80, 42, .035)); background-size: 100% 100%; background-position: 0 0; }
 .pad-sheet.spread-leaf[data-pad-tone="dark"][data-pad-rule] { background-image: linear-gradient(152deg, rgba(255, 250, 229, .035), transparent 62%, rgba(0, 0, 0, .12)); }
 .spread-leaf::before { content: ""; position: absolute; inset: var(--pad-top) var(--pad-side) var(--pad-bottom); pointer-events: none; background-image: var(--pad-rule-image, none); background-size: var(--pad-rule-size, auto); background-position: 0 var(--pad-row-offset); opacity: .76; }
 .spread-leaf[data-pad-rule="dots"]::before { background-position: -8px var(--pad-row-offset); }
@@ -1412,6 +1417,13 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 .reader-choice-error { color: var(--accent-ink); overflow-wrap: anywhere; margin: 12px 0 0; }
 .reader-choice-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
 .reader-choice-action { padding: 8px 12px; }
+.pad-delete h2 { font-size: 17px; margin: 0; }
+.pad-delete p { overflow-wrap: anywhere; }
+.pad-delete .reader-choice-actions { justify-content: flex-end; }
+.pad-delete .primary-btn { background: color-mix(in srgb, var(--danger) 75%, #000); }
+#pad-list-menu [data-command="delete"], #ctx-menu [data-act="delete-pad"] {
+  color: color-mix(in srgb, var(--danger) 58%, var(--fg));
+}
 /* Внешний просмотр не создаёт личные записи */
 .file-preview #btn-pad, .file-preview #btn-bookmark, .file-preview #drawer-tabs button:not([data-tab="toc"]),
 .file-preview #sel-bar [data-act="quote"], .file-preview .be-q, .file-preview #be-ta,

@@ -41,6 +41,8 @@ Var Q3
 Var A3
 Var SetupDesktopShortcut
 Var SetupDesktopShortcutCheckbox
+Var UninstallRemoveProfile
+Var UninstallRemoveProfileCheckbox
 Var QFont
 Var QFontBig
 !define NQUOTES 7
@@ -199,10 +201,43 @@ ShowInstDetails nevershow
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "«Полка» будет полностью удалена с компьютера вместе с её данными: библиотекой, местом чтения, закладками, цитатами и заметками в программе.$\r$\nПапка «Читательский дневник» и сами книги не удаляются."
-!insertmacro MUI_UNPAGE_CONFIRM
+UninstPage custom un.ProfilePage un.ConfirmProfile
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
+
+Function un.onInit
+  StrCpy $UninstallRemoveProfile ${BST_UNCHECKED}
+FunctionEnd
+
+Function un.ProfilePage
+  !insertmacro MUI_HEADER_TEXT "Удаление «Полки»" "Выберите, сохранить ли данные для повторной установки."
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 30u "При обычном удалении профиль сохраняется. Книги и папка «Читательский дневник» остаются на месте."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 39u 100% 14u "Также удалить профиль и данные «Полки»"
+  Pop $UninstallRemoveProfileCheckbox
+  ${NSD_SetState} $UninstallRemoveProfileCheckbox ${BST_UNCHECKED}
+  ${NSD_CreateLabel} 0 61u 100% 41u "Полное удаление стирает отдельные блокноты, их изображения, стопки и другие данные профиля. Копия одного дневника не сохранит эти блокноты."
+  Pop $0
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:Удалить"
+  nsDialogs::Show
+FunctionEnd
+
+Function un.ConfirmProfile
+  ${NSD_GetState} $UninstallRemoveProfileCheckbox $UninstallRemoveProfile
+  ${If} $UninstallRemoveProfile == ${BST_CHECKED}
+    MessageBox MB_ICONEXCLAMATION|MB_YESNO|MB_DEFBUTTON2 "Удалить профиль без возможности восстановления? Будут удалены отдельные блокноты, их изображения и стопки.$\r$\nКниги и «Читательский дневник» сохранятся." IDYES confirmed
+    StrCpy $UninstallRemoveProfile ${BST_UNCHECKED}
+    ${NSD_SetState} $UninstallRemoveProfileCheckbox ${BST_UNCHECKED}
+    Abort
+  confirmed:
+  ${EndIf}
+FunctionEnd
 
 Function WelcomeShow
   GetDlgItem $0 $HWNDPARENT 1
@@ -427,8 +462,9 @@ Section "Uninstall"
   DeleteRegValue HKCU $R1 "Applications\${EXE}_.epub"
   DeleteRegValue HKCU $R1 "Applications\${EXE}_.zip"
   DeleteRegValue HKCU $R1 "polka_polka"
-  ; данные программы (кэши, библиотека, место чтения, закладки, цитаты)
-  RMDir /r "$APPDATA\${APPNAME}"
+  ${If} $UninstallRemoveProfile == ${BST_CHECKED}
+    RMDir /r "$APPDATA\${APPNAME}"
+  ${EndIf}
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 

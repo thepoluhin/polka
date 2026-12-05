@@ -849,6 +849,72 @@ async function run() {
     assert.equal(await savedLink.getAttribute('href'), target.href);
     await savedLink.click();
     await page.waitForFunction(() => window.__polka.R.ch === 1);
+
+    await page.evaluate(() => window.__pad.close());
+    for (const width of [2048, 1040]) {
+      await page.setViewportSize({ width, height: 900 });
+      const geometry = await page.evaluate(async () => {
+        const { R, changeSetting, relayout } = window.__polka;
+        changeSetting('focus', 'sheet');
+        await relayout();
+        const measure = () => [document.getElementById('sheet').offsetWidth, R.geo.colW, R.page, R.off];
+        const closed = measure();
+        await window.__pad.open();
+        const opened = measure();
+        await window.__pad.close();
+        return { closed, opened, reopened: measure() };
+      });
+      assert.deepEqual(geometry.opened, geometry.closed);
+      assert.deepEqual(geometry.reopened, geometry.closed);
+    }
+    await page.locator('#btn-back').evaluate((button) => button.click());
+    await page.locator('[data-view="pads"]').click();
+    await stack.click();
+    const stackedPad = tray.getByRole('button', { name: 'Заметки о чтении' });
+    const removePad = page.getByRole('button', { name: 'Удалить блокнот', exact: true });
+    const deleteDialog = page.locator('#pad-delete-dialog');
+    await stackedPad.click({ button: 'right' });
+    await removePad.click();
+    assert.ok(await deleteDialog.getByRole('button', { name: 'Отмена' }).evaluate((button) => button === document.activeElement));
+    await page.keyboard.press('Escape');
+    await deleteDialog.waitFor({ state: 'hidden' });
+    await stackedPad.click({ button: 'right' });
+    await removePad.click();
+    await deleteDialog.getByRole('button', { name: 'Удалить', exact: true }).click();
+    await stack.waitFor({ state: 'detached' });
+    assert.ok(await page.evaluate(() => ['ownNotebooks', 'pads'].every((store) =>
+      !Object.keys(JSON.parse(localStorage.getItem('polka.' + store))).some((key) => key.startsWith('own-')))));
+
+    const catalogPad = page.locator('#pads [data-pad=' + JSON.stringify(id) + ']');
+    const catalogArt = await catalogPad.locator('.padc-art').evaluate((art) => art.outerHTML);
+    await catalogPad.click({ button: 'right' });
+    await page.getByRole('button', { name: 'В архив', exact: true }).click();
+    await page.locator('[data-view="archive"]').click();
+    const archiveCard = page.locator('[data-archive-kind="pad"][data-archive-id=' + JSON.stringify(id) + '].archive-card');
+    const archiveArt = archiveCard.locator('.padc-art');
+    assert.equal(await archiveArt.evaluate((art) => art.outerHTML), catalogArt);
+    const coverBox = await archiveArt.locator('.hb-pad-cover').boundingBox();
+    const subtitleBox = await archiveCard.locator('.archive-subtitle').boundingBox();
+    assert.ok(Math.abs(coverBox.x + coverBox.width / 2 - subtitleBox.x - subtitleBox.width / 2) < 1);
+    const diaryWithOtherSections = (notes.get(note) + '\n## Отдельная запись\nСохранить эту запись.\n').replace(/\r?\n/g, '\r\n');
+    notes.set(note, diaryWithOtherSections);
+    denyWrite = true;
+    await archiveCard.click({ button: 'right' });
+    await removePad.click();
+    const confirmDeletion = deleteDialog.getByRole('button', { name: 'Удалить', exact: true });
+    await confirmDeletion.click();
+    await deleteDialog.getByRole('alert').waitFor();
+    assert.equal(notes.get(note), diaryWithOtherSections);
+    assert.equal(await archiveCard.count(), 1);
+    denyWrite = false;
+    await confirmDeletion.click();
+    await archiveCard.waitFor({ state: 'detached' });
+    assert.equal(notes.get(note), diaryWithOtherSections.replace(/^## Блокнот\r\n[\s\S]*?^<!-- polka:pad-end -->\r\n/m, ''));
+    await page.evaluate((id) => {
+      const { L, openEntry } = window.__polka;
+      return openEntry(L.entries.find((entry) => entry.id === id));
+    }, id);
+    assert.ok(await page.evaluate((id) => !JSON.parse(localStorage.getItem('polka.pads'))[id], id));
     assert.deepEqual(errors, []);
     console.log('Review regressions passed');
   } finally {
