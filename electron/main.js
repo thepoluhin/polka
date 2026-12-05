@@ -361,21 +361,29 @@ handle('pad-clipboard-write', async (e, { text, image } = {}) => {
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([data.toPNG()], { type: 'image/png' }) })]);
   return true;
 });
-handle('save-quote-png', async (e, { name, bytes } = {}) => {
-  if (!(bytes instanceof Uint8Array) || bytes.length < 33 || bytes.length > 8 * 1024 * 1024) throw new Error('Некорректное изображение');
+async function saveCardPng({ name, bytes }, options) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 33 || bytes.length > options.maxBytes) throw new Error('Некорректное изображение');
   const png = Buffer.from(bytes);
   if (png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || png.toString('ascii', 12, 16) !== 'IHDR' ||
-      png.readUInt32BE(16) !== 1080 || png.readUInt32BE(20) !== 1350) throw new Error('Некорректное изображение');
+      !options.validSize(png.readUInt32BE(16), png.readUInt32BE(20))) throw new Error('Некорректное изображение');
   const filename = typeof name === 'string' ? name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '').slice(0, 120).trim() : '';
   const result = await dialog.showSaveDialog(win, {
-    title: 'Сохранить цитату как PNG',
-    defaultPath: path.join(app.getPath('pictures'), filename || 'Цитата.png'),
+    title: options.title,
+    defaultPath: path.join(app.getPath('pictures'), filename || options.filename),
     filters: [{ name: 'PNG', extensions: ['png'] }],
   });
   if (result.canceled || !result.filePath) return false;
   await fs.promises.writeFile(result.filePath, png);
   return true;
-});
+}
+handle('save-quote-png', (e, data = {}) => saveCardPng(data, {
+  title: 'Сохранить цитату как PNG', filename: 'Цитата.png', maxBytes: 8 * 1024 * 1024,
+  validSize: (width, height) => width === 1080 && height === 1350,
+}));
+handle('save-notebook-png', (e, data = {}) => saveCardPng(data, {
+  title: 'Сохранить разворот как PNG', filename: 'Разворот.png', maxBytes: 12 * 1024 * 1024,
+  validSize: (width, height) => width === 1402 && height >= 400 && height <= 8192,
+}));
 // встроенная книга-путеводитель (лежит рядом с программой)
 const guideFile = () => path.join(__dirname, 'guide.fb2');
 handle('guide-stat', async () => { try { const s = await fs.promises.stat(guideFile()); return { size: s.size }; } catch (err) { return null; } });

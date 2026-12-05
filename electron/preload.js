@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('shelf', {
   padClipboardRead: call('pad-clipboard-read'),
   padClipboardWrite: call('pad-clipboard-write'),
   saveQuotePng: call('save-quote-png'),
+  saveNotebookPng: call('save-notebook-png'),
   guideStat: call('guide-stat'),
   guideRead: call('guide-read'),
   initialUrl: call('initial-url'),

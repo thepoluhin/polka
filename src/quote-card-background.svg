@@ -34,11 +34,11 @@
   </g>
   <path d="M112 817H972" fill="none" stroke="#d9cbb6" stroke-width="2"/>
   <rect x="116" y="892" width="254" height="383" rx="15" fill="#584427" opacity=".28" filter="url(#shadow)"/>
-  <g fill="#a38f6f">
+  <g id="polka-brand" fill="#a38f6f">
     <rect x="926.7" y="1151.5" width="14.8" height="59.2" rx="4.5"/>
     <rect x="947.2" y="1145.8" width="14.9" height="64.9" rx="4.5"/>
     <rect x="969.2" y="1154.5" width="14.6" height="56.2" rx="4.5" transform="rotate(-12 976.5 1182.6)"/>
     <rect x="920.6" y="1213.4" width="77" height="5.8" rx="2.9"/>
+    <text x="960" y="1282" text-anchor="middle" font-family="Arial, sans-serif" font-size="44" font-weight="600" fill="#ab9778">Полка</text>
   </g>
-  <text x="960" y="1282" text-anchor="middle" font-family="Arial, sans-serif" font-size="44" font-weight="600" fill="#ab9778">Полка</text>
 </svg>

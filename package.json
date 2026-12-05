@@ -1,11 +1,11 @@
 {
   "name": "polka",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "private": true,
   "description": "Полка — читалка FB2 и EPUB",
   "scripts": {
     "build": "node build.js",
-    "test": "node test/review-regressions.js && node test/quote-card.js && node test/run.js"
+    "test": "node test/review-regressions.js && node test/quote-card.js && node test/notebook-export.js && node test/run.js"
   },
   "keywords": [],
   "author": "Polka",

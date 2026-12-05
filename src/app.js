@@ -5012,7 +5012,7 @@
     const opened = ARCH.open && archivePads.find((item) => item.id === ARCH.open);
     if (opened) {
       const available = L.entries.some((entry) => entry.id === opened.id);
-      openPadSpread(box, opened.id, opened.title, opened.author, available, { archived: true, standalone: !!own[opened.id] });
+      openPadSpread(box, opened.id, opened.title, available, { archived: true, standalone: !!own[opened.id] });
       return;
     }
     ARCH.open = null;
@@ -6692,10 +6692,10 @@
     slot.firstChild.replaceChildren(snapshotPadLeaf(sheet));
     return slot;
   }
-  async function imprintPadCover(leaf, url, title, author) {
+  async function imprintPadCover(leaf, url, title) {
     const fallback = document.createElement('div');
     fallback.className = 'pad-cover-fallback';
-    fallback.innerHTML = (author ? '<small>' + esc(author) + '</small>' : '') + '<b>' + esc(title) + '</b>';
+    fallback.textContent = title;
     leaf.append(fallback);
     if (!url) return;
     try {
@@ -6734,10 +6734,37 @@
       leaf.replaceChildren(imprint);
     } catch (error) { console.warn('Не удалось подготовить оттиск обложки', error); }
   }
-  function openPadSpread(box, id, bookTitle, bookAuthor, available, settings = {}) {
+  async function sharePadSpread(spread, options) {
+    const name = (options.title.slice(0, 96) + ' — разворот.png').replace(/[<>:"/\\|?*]/g, '');
+    const png = window.PolkaNotebookExport.render(spread, options);
+    if (native?.saveNotebookPng) {
+      const bytes = new Uint8Array(await (await png).arrayBuffer());
+      const copying = native.padClipboardWrite?.({ image: bytes }).catch(() => false);
+      const saved = await native.saveNotebookPng({ name, bytes });
+      const copied = await copying;
+      if (saved || copied) toast(saved && copied ? 'Разворот сохранён и скопирован' : saved ? 'Разворот сохранён' : 'Разворот скопирован в буфер');
+      return;
+    }
+
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+      try {
+        // Chromium checks user activation when requesting clipboard access.
+        const copying = navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+        await Promise.all([png, copying]);
+        toast('Разворот скопирован в буфер');
+        return;
+      } catch { /* Allow saving a PNG when clipboard access is unavailable. */ }
+    }
+    const link = document.createElement('a');
+    link.download = name;
+    link.href = URL.createObjectURL(await png);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  function openPadSpread(box, id, bookTitle, available, settings = {}) {
     const own = ownNotebook(id), standalone = settings.standalone || !!own;
     const back = settings.archived ? '← Архив' : PADV.fullStack ? '← К стопке' : '← Все блокноты';
-    const subtitle = standalone ? 'Блокнот' : 'Блокнот к книге' + (bookAuthor ? ' · ' + bookAuthor : '');
     const action = standalone
       ? '<button type="button" class="po-action" data-own-pad-style="' + esc(id) + '">Оформление</button>'
       : available
@@ -6746,7 +6773,9 @@
     box.innerHTML = '<div class="pads-open' + (standalone ? ' pads-open-standalone' : '') + '">' +
       '<header class="pad-spread-heading"><button type="button" class="po-back" data-pad-back>' + back + '</button>' +
       '<h2 class="po-t">' + esc(bookTitle) + '</h2>' + action +
-      '<p class="po-meta">' + esc(subtitle) + '</p></header>' +
+      '<button type="button" class="po-share" title="Поделиться разворотом">Поделиться' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M12 15V3m-4 4 4-4 4 4M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button></header>' +
       '<div class="pad-spread" tabindex="-1" aria-label="Разворот блокнота"><section class="pad-sheet spread-leaf" aria-label="Левый лист"></section><section class="pad-sheet spread-leaf" aria-label="Правый лист"></section>' +
       '<div class="pad-spread-binding" aria-hidden="true">' + '<i></i>'.repeat(19) + '</div></div></div>';
     const [leftSheet, rightSheet] = box.querySelectorAll('.pad-spread .pad-sheet');
@@ -6803,7 +6832,21 @@
       resize: () => { stop(); view.reflowAfterFont(); },
       save: view.save, stop, dispose: () => { stop(); view.dispose(); },
     };
-    if (coverLeaf) imprintPadCover(coverLeaf, L.metas[id]?.cover, bookTitle, bookAuthor);
+    const coverReady = coverLeaf && imprintPadCover(coverLeaf, L.metas[id]?.cover, bookTitle);
+    const share = box.querySelector('.po-share');
+    share.onclick = async () => {
+      share.disabled = true;
+      try {
+        await sharePadSpread(spread, {
+          title: bookTitle, standalone, coverReady: coverLeaf && !coverLeaf.hidden ? coverReady : null,
+        });
+      } catch (error) {
+        console.warn('Не удалось экспортировать разворот', error);
+        toast('Не удалось экспортировать разворот');
+      } finally {
+        share.disabled = false;
+      }
+    };
   }
 
   function renderPads() {
@@ -6820,7 +6863,7 @@
     const author = (id) => L.metas[id]?.authors?.[0] || all[id]?.author || '';
     if (PADV.open && (own[PADV.open] || all[PADV.open])) {
       const id = PADV.open, inLib = L.entries.some((e) => e.id === id);
-      openPadSpread(box, id, title(id), author(id), inLib, { standalone: !!own[id] });
+      openPadSpread(box, id, title(id), inLib, { standalone: !!own[id] });
       return;
     }
     PADV.open = null;

@@ -28,12 +28,17 @@ const BUILD_DATE = new Date().toLocaleString('ru-RU', { day: 'numeric', month: '
 // скрипты программы; CSP разрешает выполнять только их (по sha256-отпечаткам) — код из книг не запустится
 // звуки листания — записи настоящей книги из набора Kenney «RPG Audio» (CC0), вшиты в страницу
 const SOUNDS = 'window.POLKA_SOUNDS = ' + JSON.stringify(['page'].map((n) => fs.readFileSync(path.join(__dirname, 'src/sounds', n + '.ogg')).toString('base64'))) + ';';
-const quoteBackground = fs.readFileSync(path.join(__dirname, 'src/quote-card-background.svg')).toString('base64');
-const quoteCard = src('quote-card.js').replace('__QUOTE_BACKGROUND__', quoteBackground);
+const quoteBackground = src('quote-card-background.svg');
+const base64 = (value) => Buffer.from(value).toString('base64');
+const quoteCard = src('quote-card.js').replace('__QUOTE_BACKGROUND__', base64(quoteBackground));
+const brand = quoteBackground.match(/<g id="polka-brand"[^>]*>[\s\S]+?<\/g>/)[0];
+const notebookExport = src('notebook-export.js')
+  .replace('__NOTEBOOK_EXPORT_BRAND__', base64('<svg xmlns="http://www.w3.org/2000/svg" viewBox="892 1145 134 140">' + brand + '</svg>'))
+  .replace('__NOTEBOOK_EXPORT_QUILL__', fs.readFileSync(path.join(__dirname, 'src/notebook-export-quill.png')).toString('base64'));
 const notebookCover = fs.readFileSync(path.join(__dirname, 'src/notebook-cover.webp')).toString('base64');
 const notebookWire = fs.readFileSync(path.join(__dirname, 'src/notebook-wire.png')).toString('base64');
 const app = src('app.js').replace('__BUILD_DATE__', BUILD_DATE).replace('__NOTEBOOK_COVER__', notebookCover);
-const scripts = [fflate, fs.readFileSync(path.join(__dirname, 'build/hyph.js'), 'utf8'), src('parsers.js'), src('diary.js'), src('notebook-rich.js'), SOUNDS, quoteCard, app]
+const scripts = [fflate, fs.readFileSync(path.join(__dirname, 'build/hyph.js'), 'utf8'), src('parsers.js'), src('diary.js'), src('notebook-rich.js'), SOUNDS, quoteCard, notebookExport, app]
   // HTML normalizes CRLF before checking inline-script CSP hashes.
   .map((code) => '\n' + code.replace(/\r\n?/g, '\n') + '\n');
 const crypto = require('crypto');
