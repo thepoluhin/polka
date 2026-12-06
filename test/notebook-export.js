@@ -16,6 +16,16 @@ const paragraphs = [
 async function exportSpread(page, preview) {
   await page.evaluate(() => { window.savedNotebook = window.copiedNotebook = null; });
   await page.getByRole('button', { name: 'Поделиться', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Разворот блокнота' });
+  await dialog.locator('img').evaluate((image) => image.decode());
+  const beforeSave = await dialog.boundingBox();
+  assert.deepEqual(await page.evaluate(() => [window.savedNotebook, window.copiedNotebook]), [null, null]);
+  await dialog.getByRole('button', { name: 'Сохранить' }).click();
+  await page.waitForFunction(() => window.savedNotebook);
+  await dialog.getByText('Изображение сохранено').waitFor();
+  assert.deepEqual(await dialog.boundingBox(), beforeSave);
+  assert.equal(await page.evaluate(() => window.copiedNotebook), null);
+  await dialog.getByRole('button', { name: 'Скопировать' }).click();
   await page.waitForFunction(() => window.savedNotebook && window.copiedNotebook);
   const png = await page.evaluate(async (preview) => {
     const { name, bytes } = window.savedNotebook;
@@ -47,10 +57,11 @@ async function exportSpread(page, preview) {
       name, width: bitmap.width, height: bitmap.height, spreadHeight: rect.height * scale,
       ink: Array.from(ink).join(','), rule: Array.from(rule).join(','),
       paper: sample(1200, 233), cover: sample(114, 270),
+      mat: sample(4, 4), sheet: sample(76, 80), upperRight: sample(1340, 60), shadow: sample(43, 100),
       binding: binding.some((value, i) => i % 4 !== 3 && value < 105),
       caption: caption.some((value, i) => i % 4 === 0 && value < 145),
       firstLeaf: sample(367, 230),
-      sameBytes: bytes === window.copiedNotebook, data,
+      sameBytes: bytes.length === window.copiedNotebook.length && bytes.every((byte, i) => byte === window.copiedNotebook[i]), data,
     };
   }, Boolean(process.env.POLKA_EXPORT_PREVIEWS && preview));
   if (png.data) fs.writeFileSync(path.join(process.env.POLKA_EXPORT_PREVIEWS, preview + '.png'), Buffer.from(png.data, 'base64'));
@@ -58,7 +69,12 @@ async function exportSpread(page, preview) {
   assert.ok(Math.abs(png.height - png.spreadHeight - 304) < 80, 'The open spread keeps its aspect ratio');
   assert.ok(png.binding, 'The app spiral is visible near the fold');
   assert.ok(png.caption, 'The caption is visible below the spread');
+  assert.equal(png.mat, '246,239,228');
+  assert.equal(png.sheet, '243,232,214');
+  assert.equal(png.upperRight, png.sheet, 'The upper right corner is flat');
+  assert.notEqual(png.shadow, png.mat, 'The sheet casts the shared export shadow');
   assert.ok(png.sameBytes, 'The same PNG is sent to the save dialog and clipboard');
+  await dialog.getByRole('button', { name: 'Закрыть' }).click();
   return png;
 }
 

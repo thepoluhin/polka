@@ -26,7 +26,7 @@ function scan(d) { let o = []; for (const it of fs.readdirSync(d, { withFileType
   ok(await page.evaluate(() => window.__endShown()), 'дальше листать некуда');
   await page.click('#be-ta'); await page.keyboard.type('Тихая книга об отце.'); await page.keyboard.press('ArrowLeft');
   ok(await page.evaluate(() => window.__endShown()), 'стрелки в поле не листают');
-  await page.click('#be-save'); await page.waitForTimeout(300);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('polka.bookNotes') || '{}')[window.__polka.R.id]?.body === 'Тихая книга об отце.');
   ok((await page.evaluate(() => JSON.parse(localStorage.getItem('polka.bookNotes') || '{}')))[await page.evaluate(() => window.__polka.R.id)].body === 'Тихая книга об отце.', 'впечатление сохранено в «О книге»');
   await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(400);
@@ -37,7 +37,7 @@ function scan(d) { let o = []; for (const it of fs.readdirSync(d, { withFileType
   ok(await page.evaluate(() => window.__endShown()), 'страница остаётся при смене режима');
   await page.mouse.move(700, 450); await page.waitForTimeout(3000);
   await page.screenshot({ path: OUT + '/end-sheet.png' });
-  await page.click('#be-lib'); await page.waitForTimeout(500);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
   ok(await page.isVisible('#library'), '«В библиотеку»');
   ok(!(await page.isVisible('.book-card[data-book-name^="Ветров"]')), 'книга ушла с открытой полки');
   await page.click('.sh-tab[data-shelf="done"]');

@@ -11,26 +11,87 @@ const app = pathToFileURL(path.join(root, 'dist/app/index.html')).href;
 const books = new Map();
 const day = 24 * 60 * 60 * 1000;
 
-const paragraphs = [
-  'Утром Анна открыла окно и услышала, как под берегом идёт вода. Ночью прошёл дождь, и доски на крыльце стали темнее. В кухне ещё горела лампа.',
-  'На подоконнике лежало письмо. Анна прочитала первую строчку и остановилась. Ей хотелось сначала вспомнить голос, которым эти слова были бы сказаны.',
-  'Из-за поворота показалась лодка. Старик у вёсел не спешил и оглядывался на берег, словно проверял, на месте ли дома. Анна помахала ему ладонью.',
-  'Ветер двигал занавеску. Письмо стало чуть слышно шуршать, и Анна прижала его чашкой. Потом она вышла к реке и просто постояла у воды.',
-  'Чем дольше Анна смотрела на противоположный берег, тем яснее вспоминала прошлое лето. Тогда на пристани ещё стояли зелёные скамейки, а за ними рос высокий шиповник.',
-  'Во дворе кто-то негромко закрыл калитку. Анна различила знакомые шаги, но не обернулась. Ей казалось, что ещё немного тишины ничего у них не отнимет.',
+const media = path.resolve(process.argv[3] || path.join(root, 'dist/release-media'));
+const sources = [
+  { key: 'chekhov', first: 'Антон', last: 'Чехов', title: 'Дама с собачкой', year: 1899, art: '436536', paper: '#f0dfc6', ink: '#403127', blurb: 'Знакомство на ялтинской набережной неожиданно меняет жизни двух людей.', opening: 'Говорили, что на набережной' },
+  { key: 'pushkin', first: 'Александр', last: 'Пушкин', title: 'Пиковая дама', year: 1834, art: '437997', paper: '#e5d2d4', ink: '#542f3b', blurb: 'Молодой инженер пытается узнать тайну трёх выигрышных карт.', opening: 'Однажды играли в карты' },
+  { key: 'gogol', first: 'Николай', last: 'Гоголь', title: 'Ночь перед Рождеством', year: 1832, art: '436535', paper: '#d8e1cf', ink: '#314238', blurb: 'В рождественскую ночь кузнец Вакула отправляется за царскими черевичками.', opening: 'Последний день перед Рождеством' },
 ];
-const opening = 'В этой истории берег встречается с городом, и оба они меняются после дождя.';
-const river = '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info>' +
-  '<author><first-name>Анна</first-name><last-name>Северова</last-name></author><book-title>Дом у реки</book-title>' +
-  '<annotation><p>' + opening + '</p></annotation><sequence name="Речные истории" number="1"/><lang>ru</lang>' +
-  '</title-info><publish-info><publisher>Пример издательства</publisher><year>2020</year></publish-info></description><body>' +
-  ['Письмо', 'Берег', 'Свет в окне'].map((title, index) =>
-    '<section><title><p>Глава ' + (index + 1) + '. ' + title + '</p></title>' +
-    Array.from({ length: 4 }, () => paragraphs.map(p => '<p>' + p + '</p>').join('')).join('') + '</section>'
-  ).join('') + '</body></FictionBook>';
-books.set('/demo/Северова - Дом у реки.fb2', Buffer.from(river));
-for (const source of ['Morgan - The Lighthouse Keeper.epub', 'Классика/Ильин - Зимние письма.fb2.zip']) {
-  books.set('/demo/' + source, fs.readFileSync(path.join(root, 'testbooks', source)));
+const xml = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+let paragraphs;
+
+async function prepareBooks(browser) {
+  const page = await browser.newPage();
+  try {
+    for (const book of sources) {
+      const html = fs.readFileSync(path.join(media, book.key + '.html'), 'utf8');
+      const art = fs.readFileSync(path.join(media, book.art + '.jpg')).toString('base64');
+      const { sections, cover } = await page.evaluate(async ({ html, art, book }) => {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const source = doc.querySelector('.mw-parser-output');
+        source.querySelectorAll('sup, .ws-noexport, .reference').forEach(el => el.remove());
+        const sections = [];
+        let started = false;
+        for (const el of source.querySelectorAll('h2, p')) {
+          const text = el.textContent.replace(/\s+/g, ' ').trim();
+          if (el.tagName === 'H2' && /^(I|II|III|IV)$/.test(text)) {
+            if (started) sections.push([]);
+            continue;
+          }
+          if (started && el.tagName === 'H2') break;
+          if (!started && text.startsWith(book.opening)) {
+            started = true;
+            sections.push([]);
+          }
+          if (started && text && el.tagName === 'P') sections.at(-1).push(text);
+        }
+        if (sections.length === 1) {
+          const selected = sections[0].slice(0, 24);
+          sections.splice(0, 1, selected.slice(0, 8), selected.slice(8, 16), selected.slice(16));
+        }
+        const image = new Image();
+        image.src = 'data:image/jpeg;base64,' + art;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = 400;
+        canvas.height = 600;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = book.paper;
+        ctx.fillRect(0, 0, 400, 600);
+        const scale = Math.max(352 / image.width, 315 / image.height);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(24, 140, 352, 315);
+        ctx.clip();
+        ctx.drawImage(image, 200 - image.width * scale / 2, 297 - image.height * scale / 2, image.width * scale, image.height * scale);
+        ctx.restore();
+        ctx.strokeStyle = book.ink;
+        ctx.globalAlpha = .48;
+        ctx.strokeRect(16.5, 16.5, 367, 567);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = book.ink;
+        ctx.textAlign = 'center';
+        ctx.font = '19px Georgia';
+        ctx.fillText((book.first + ' ' + book.last).toUpperCase(), 200, 71);
+        ctx.font = 'bold 32px Georgia';
+        const lines = book.title === 'Ночь перед Рождеством' ? ['Ночь перед', 'Рождеством'] : [book.title];
+        lines.forEach((line, i) => ctx.fillText(line, 200, 503 + 35 * i));
+        return { sections: sections.filter(section => section.length), cover: canvas.toDataURL('image/jpeg', .91).split(',')[1] };
+      }, { html, art, book });
+      assert.ok(sections[0]?.length >= 3, book.title);
+      if (book.key === 'chekhov') paragraphs = sections[0];
+      const fb2 = '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">' +
+        '<description><title-info><author><first-name>' + book.first + '</first-name><last-name>' + book.last + '</last-name></author>' +
+        '<book-title>' + xml(book.title) + '</book-title><annotation><p>' + xml(book.blurb) + '</p></annotation>' +
+        '<coverpage><image l:href="#cover.jpg"/></coverpage><lang>ru</lang></title-info><publish-info><year>' + book.year + '</year></publish-info></description><body>' +
+        sections.map((section, i) => '<section><title><p>' + ['I', 'II', 'III', 'IV'][i] + '</p></title>' +
+          section.map(p => '<p>' + xml(p) + '</p>').join('') + '</section>').join('') +
+        '</body><binary id="cover.jpg" content-type="image/jpeg">' + cover + '</binary></FictionBook>';
+      books.set('/demo/' + book.last + ' — ' + book.title + '.fb2', Buffer.from(fb2));
+    }
+  } finally {
+    await page.close();
+  }
 }
 
 async function setup(page) {
@@ -52,15 +113,15 @@ async function setup(page) {
   await ready(page);
   await page.evaluate(({ paragraphs, day }) => {
     const { L, S } = window.__polka;
-    const house = L.entries.find(e => e.name.includes('Северова')).id;
-    const letters = L.entries.find(e => e.name.includes('Ильин')).id;
-    const lighthouse = L.entries.find(e => e.name.includes('Morgan')).id;
+    const house = L.entries.find(e => e.name.includes('Чехов')).id;
+    const letters = L.entries.find(e => e.name.includes('Пушкин')).id;
+    const lighthouse = L.entries.find(e => e.name.includes('Гоголь')).id;
     const now = Date.now();
     const quotes = {
       [house]: [
-        { id: 'window', ch: 1, off: 0, len: paragraphs[0].length, text: paragraphs[0], pct: .06, tags: ['начало'], note: 'Вода, доски, лампа — по этим деталям запоминается место.', t: now - 9 * day },
-        { id: 'letter', ch: 1, off: 160, len: paragraphs[1].length, text: paragraphs[1], pct: .12, tags: ['перечитать'], t: now - 5 * day },
-        { id: 'silence', ch: 2, off: 510, len: 97, text: 'Ей казалось, что ещё немного тишины ничего у них не отнимет.', pct: .36, tags: ['тишина'], note: 'Сравнить с последней главой.', t: now - 3 * day },
+        { id: 'window', ch: 1, off: 0, len: paragraphs[0].length, text: paragraphs[0], pct: .06, tags: ['начало'], note: 'Как несколько деталей сразу задают место и настроение.', t: now - 9 * day },
+        { id: 'letter', ch: 1, off: paragraphs[0].length + 1, len: paragraphs[1].length, text: paragraphs[1], pct: .12, tags: ['перечитать'], t: now - 5 * day },
+        { id: 'silence', ch: 1, off: paragraphs[0].length + paragraphs[1].length + 2, len: paragraphs[2].length, text: paragraphs[2], pct: .36, tags: ['тишина'], note: 'Сравнить с последней главой.', t: now - 3 * day },
       ],
     };
     const date = new Date();
@@ -71,18 +132,18 @@ async function setup(page) {
     localStorage.setItem('polka.settings', JSON.stringify({ ...S, theme: 'night', sound: 'off', cols: 'auto', focus: 'off', flip: 'curl' }));
     localStorage.setItem('polka.quotes', JSON.stringify(quotes));
     localStorage.setItem('polka.progress', JSON.stringify({
-      [house]: { ch: 1, off: 480, pct: .14, t: now, chap: 'Глава 1. Письмо', snip: paragraphs[1] },
-      [letters]: { ch: 1, off: 65, pct: .08, t: now - day, chap: 'Глава 1', snip: 'Сначала Анна разобрала имя на конверте, потом заметила знакомый почерк.' },
+      [house]: { ch: 1, off: 480, pct: .14, t: now, chap: 'I', snip: paragraphs[1] },
+      [letters]: { ch: 1, off: 65, pct: .08, t: now - day, chap: 'I', snip: 'Однажды играли в карты у конногвардейца Нарумова.' },
     }));
     localStorage.setItem('polka.shelves', JSON.stringify([{ id: 'evening', name: 'На вечер', books: [house, lighthouse] }]));
-    localStorage.setItem('polka.bookNotes', JSON.stringify({ [house]: { body: 'Перечитать главу о письме, когда захочется тишины.', t: now } }));
+    localStorage.setItem('polka.bookNotes', JSON.stringify({ [house]: { body: 'За лёгким началом о случайном знакомстве скрывается история о второй жизни, о которой никому нельзя рассказывать.', t: now } }));
     localStorage.setItem('polka.pads', JSON.stringify({
       [house]: { pages: [
-        'Письмо на подоконнике\n\nАнна прочитала первую строчку. Ей важно вспомнить голос, прежде чем дочитать письмо.',
-        'Кого встретили у реки\n\nАнна — у дома. Старик в лодке — возвращается к пристани.\n\nСравнить сцену с последней главой.',
-        'Что перечитать\n\nПисьмо на подоконнике и разговор у лодки.',
-      ], t: now, title: 'Дом у реки', author: 'Анна Северова' },
-      [letters]: { pages: ['Перечитать зимний разговор у окна.'], t: now - day, title: 'Зимние письма', author: 'Пётр Ильин' },
+        'Ялта\n\nГуров замечает незнакомку на набережной. О ней сначала говорит весь город, а имени ещё никто не знает.',
+        'Два города\n\nСравнить ялтинские сцены с возвращением Гурова в Москву.',
+        'Что перечитать\n\nНабережная и финальный разговор.',
+      ], t: now, title: 'Дама с собачкой', author: 'Антон Чехов' },
+      [letters]: { pages: ['Сравнить карточный анекдот из первой главы с финалом.'], t: now - day, title: 'Пиковая дама', author: 'Александр Пушкин' },
     }));
     localStorage.setItem('polka.padOptions', JSON.stringify({
       [house]: { paper: 'sand', font: 'hand', ink: 'burgundy', rule: 'lines', navigation: 'pages', numbers: true, size: 16 },
@@ -91,27 +152,7 @@ async function setup(page) {
   }, { paragraphs, day });
   await page.reload();
   await ready(page);
-  await page.evaluate(() => {
-    const { L } = window.__polka;
-    const entry = L.entries.find(e => e.name.includes('Северова'));
-    const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = 480;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#ead3ad'; ctx.fillRect(0, 0, 320, 480);
-    ctx.strokeStyle = '#744c37'; ctx.lineWidth = 3; ctx.strokeRect(19, 19, 282, 442);
-    ctx.fillStyle = '#744c37'; ctx.textAlign = 'center';
-    ctx.font = '20px Georgia'; ctx.fillText('Анна Северова', 160, 67);
-    ctx.font = 'bold 32px Georgia'; ctx.fillText('Дом у реки', 160, 408);
-    ctx.fillStyle = '#7c8c79';
-    ctx.beginPath(); ctx.moveTo(44, 279); ctx.quadraticCurveTo(115, 170, 174, 264); ctx.quadraticCurveTo(230, 212, 278, 264); ctx.lineTo(278, 340); ctx.lineTo(44, 340); ctx.fill();
-    ctx.fillStyle = '#526a68';
-    ctx.beginPath(); ctx.moveTo(133, 263); ctx.bezierCurveTo(242, 265, 99, 320, 66, 343); ctx.lineTo(174, 343); ctx.bezierCurveTo(238, 293, 271, 265, 186, 254); ctx.fill();
-    ctx.fillStyle = '#744c37'; ctx.fillRect(76, 209, 53, 44);
-    ctx.beginPath(); ctx.moveTo(65, 213); ctx.lineTo(105, 180); ctx.lineTo(143, 213); ctx.fill();
-    ctx.fillStyle = '#ead3ad'; ctx.fillRect(94, 222, 12, 17);
-    L.metas[entry.id].cover = canvas.toDataURL();
-  });
+
 }
 
 function ready(page) {
@@ -121,11 +162,11 @@ function ready(page) {
   });
 }
 
-async function openRiver(page, settings = {}) {
+async function openChekhov(page, settings = {}) {
   await page.evaluate(async (settings) => {
     const polka = window.__polka;
     for (const [key, value] of Object.entries(settings)) await polka.changeSetting(key, value);
-    const river = polka.L.entries.find(e => e.name.includes('Северова'));
+    const river = polka.L.entries.find(e => e.name.includes('Чехов'));
     if (!polka.R.book || polka.R.entry?.id !== river.id) await polka.openEntry(river);
     await polka.goTo(1, { page: 0 });
   }, settings);
@@ -162,8 +203,8 @@ async function insertIllustration(page) {
     ctx.beginPath(); ctx.moveTo(139, 130); ctx.lineTo(160, 113); ctx.lineTo(182, 130); ctx.stroke();
     ctx.font = '17px Georgia';
     ctx.fillStyle = '#514939';
-    ctx.fillText('Дом', 190, 149);
-    ctx.fillText('Река', 227, 74);
+    ctx.fillText('Павильон', 190, 149);
+    ctx.fillText('Море', 227, 74);
     const editor = window.__pad.editor();
     editor.ta.setSelectionRange(editor.ta.value.length, editor.ta.value.length);
     await editor.insertImage(await new Promise(resolve => canvas.toBlob(resolve)), editor.ta);
@@ -175,11 +216,13 @@ async function main() {
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch();
   try {
+    await prepareBooks(browser);
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const shot = async (name) => {
       await page.evaluate(() => document.fonts.ready);
+      if (name.startsWith('share-')) await page.waitForFunction(() => document.getElementById('share-preview-png').naturalWidth > 0);
       await page.screenshot({ path: path.join(output, name + '.jpg'), type: 'jpeg', quality: 90, animations: 'disabled', caret: 'hide' });
       console.log(name);
     };
@@ -202,7 +245,7 @@ async function main() {
     await page.locator('.padc').nth(1).waitFor();
     await shot('12c-katalog-bloknotov');
 
-    await openRiver(page, { theme: 'sepia', cols: '2' });
+    await openChekhov(page, { theme: 'sepia', cols: '2' });
     await page.keyboard.press('KeyT');
     await page.locator('#drawer-tabs [data-tab="impression"]').click();
     await page.locator('#n-list .bn-card').nth(1).waitFor();
@@ -216,19 +259,23 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.__pad.close());
 
-    await openRiver(page, { theme: 'dusk', focus: 'sent' });
+    await openChekhov(page, { theme: 'dusk', focus: 'sent' });
     await page.keyboard.press('ArrowDown');
     await shot('06-fokus-predlozhenie');
-    await openRiver(page, { theme: 'sepia', focus: 'off', cols: '1' });
+    await openChekhov(page, { theme: 'sepia', focus: 'off', cols: '1' });
+    await shot('reader');
     await selectExcerpt(page);
     await shot('05-vydelenie');
     await page.locator('#sel-bar [data-act="quote"]').click();
     await page.locator('#quote-pop').waitFor();
     await page.locator('#qp-addthought').click();
-    await page.locator('#qp-body').fill('Отметить, как меняется тишина перед разговором.');
+    await page.locator('#qp-body').fill('Из нескольких наблюдений вырастает портрет героя.');
     await shot('05-citata');
     await page.locator('#qp-export').click();
+    await shot('share-quote');
+    await page.locator('#share-preview-save').click();
     await page.waitForFunction(() => window.guideQuotePng?.length > 24 && !document.getElementById('qp-export').disabled);
+    await page.locator('#share-preview-close').click();
     assert.equal(await page.locator('#qp-notice').textContent(), '');
     const quotePng = Buffer.from(await page.evaluate(() => window.guideQuotePng));
     const cardPreview = await browser.newPage({ viewport: page.viewportSize(), deviceScaleFactor: 1 });
@@ -238,7 +285,7 @@ async function main() {
     await cardPreview.close();
     await page.locator('#qp-close').click();
 
-    await openRiver(page, { theme: 'night', cols: 'auto' });
+    await openChekhov(page, { theme: 'night', cols: 'auto' });
     await page.evaluate(() => window.__pad.open());
     const previousSheet = page.locator('#pad-sheet .pf-prev');
     for (let pageIndex = 0; pageIndex < 2 && await previousSheet.isEnabled(); pageIndex++) await previousSheet.click();
@@ -258,11 +305,14 @@ async function main() {
     await page.mouse.move(34, 18);
     await page.locator('#btn-back').click();
     await page.locator('#lib-tabs [data-view="pads"]').click();
-    await page.getByRole('button', { name: /Дом у реки/ }).click();
+    await page.getByRole('button', { name: /Дама с собачкой/ }).click();
     await page.waitForFunction(() => document.querySelector('.pad-cover-leaf img')?.naturalWidth > 0);
     await shot('12d-razvorot-bloknota');
+    await page.getByRole('button', { name: 'Поделиться', exact: true }).click();
+    await shot('share-notebook');
+    await page.locator('#share-preview-close').click();
 
-    await openRiver(page, { theme: 'sepia', cols: '1', flip: 'off' });
+    await openChekhov(page, { theme: 'sepia', cols: '1', flip: 'off' });
     await page.waitForFunction(() => !window.__polka.R.rendering && window.__polka.R.geo?.cols === 1);
     await page.evaluate(async () => {
       const polka = window.__polka;
@@ -271,7 +321,11 @@ async function main() {
       for (let index = 0, limit = R.pages + 1; index < limit && !R.endShown; index++) await polka.next();
     });
     await page.locator('#book-end').waitFor();
+    await page.locator('#be-ta').fill('За лёгким началом о случайном знакомстве скрывается история о второй жизни, о которой никому нельзя рассказывать.');
+    await page.locator('#be-rating button').nth(4).click();
     await shot('09-kniga-prochitana');
+    await page.locator('#book-end').getByRole('button', { name: 'Поделиться' }).click();
+    await shot('share-impression');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

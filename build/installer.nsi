@@ -242,6 +242,12 @@ FunctionEnd
 Function WelcomeShow
   GetDlgItem $0 $HWNDPARENT 1
   SendMessage $0 ${WM_SETTEXT} 0 "STR:Установить"
+  StrCpy $R0 $mui.WelcomePage.Text
+  ${NSD_GetText} $R0 $R1
+  StrCpy $R4 0
+  Call TextHeight
+  System::Call 'user32::SetWindowPos(p $R0, p 0, i 0, i 0, i R7, i R2, i 0x16)'
+
   ${NSD_CreateCheckbox} 121u 95u 195u 12u "Создать ярлык на рабочем столе"
   Pop $SetupDesktopShortcutCheckbox
   ${NSD_SetState} $SetupDesktopShortcutCheckbox $SetupDesktopShortcut
@@ -252,15 +258,6 @@ Function WelcomeShow
   Pop $R0
   SetCtlColors $R0 "5A4636" "FFFFFF"
   SendMessage $R0 ${WM_SETFONT} $QFont 1
-  Call CtlRect
-  StrCpy $4 $R6
-  Push $R0
-  StrCpy $R0 $mui.WelcomePage.Text
-  Call CtlRect
-  IntOp $4 $4 - $R6
-  IntOp $4 $4 - 88
-  System::Call 'user32::SetWindowPos(p $R0, p 0, i 0, i 0, i R7, i r4, i 0x16)'
-  Pop $R0
   StrCpy $R1 $Q1
   StrCpy $R3 $A1
   Call QuoteBlock

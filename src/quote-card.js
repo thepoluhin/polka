@@ -3,10 +3,13 @@
   const HEIGHT = 1350;
   const QUOTE_CENTER_Y = 429;
   const BACKGROUND = 'data:image/svg+xml;base64,__QUOTE_BACKGROUND__';
-  const QUOTE_FONT = 'Literata, Georgia, serif';
+  const IMPRESSION_BACKGROUND = 'data:image/svg+xml;base64,__IMPRESSION_BACKGROUND__';
+  const LITERATA = 'Literata, Georgia, serif';
   const SERIF = '"PT Serif", Georgia, serif';
   const SANS = '"PT Sans", sans-serif';
-  const INK = '#392c20';
+  const INK = '__SHARE_INK__';
+  const MUTED_INK = '__SHARE_MUTED_INK__';
+  const ACCENT = '__SHARE_ACCENT__';
 
   function loadImage(src) {
     const image = new Image();
@@ -139,34 +142,65 @@
     ctx.restore();
   }
 
-  async function render({ text, title, author, cover }) {
-    if (text.length > 2000) throw new Error('Цитата слишком длинная для карточки. Выберите фрагмент короче.');
-    const [background, coverImage] = await Promise.all([
-      loadImage(BACKGROUND),
-      cover ? loadImage(cover).catch(() => null) : null,
-      document.fonts.load('48.5px ' + QUOTE_FONT, text),
-      document.fonts.load('700 42px ' + SERIF, title),
-      document.fonts.load('12px ' + SERIF, author),
-      document.fonts.load('28px ' + SANS, author),
-    ]);
-    const canvas = document.createElement('canvas');
-    canvas.width = WIDTH;
-    canvas.height = HEIGHT;
-    const ctx = canvas.getContext('2d');
-    ctx.textBaseline = 'alphabetic';
-    ctx.drawImage(background, 0, 0, WIDTH, HEIGHT);
-    const quoteLayout = fit(ctx, text, { width: 860, height: 406, max: 48.5, min: 26, leading: 1.515, family: QUOTE_FONT, color: INK, measureInk: true });
-    if (!quoteLayout) throw new Error('Цитата слишком длинная для карточки. Выберите фрагмент короче.');
-    drawQuote(ctx, quoteLayout);
-    drawCover(ctx, coverImage, title, author);
-    const titleLayout = fit(ctx, title, { width: 500, height: 68, max: 42, min: 18, leading: 1.07, family: SERIF, color: INK, bold: true, truncate: true });
-    const authorLayout = fit(ctx, author, { width: 470, height: 36, max: 28, min: 12, leading: 1.1, family: SANS, color: '#71604e', truncate: true });
-    drawText(ctx, titleLayout, 412, 880);
-    drawText(ctx, authorLayout, 412, 890 + titleLayout.used);
+  function toPng(canvas) {
     return new Promise((resolve, reject) => {
       canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Не удалось создать PNG')), 'image/png');
     });
   }
 
-  window.PolkaQuoteCard = { render };
+  function drawImpression(ctx, layout, rating) {
+    const label = 'ВПЕЧАТЛЕНИЕ О КНИГЕ';
+    ctx.font = '700 22px ' + SANS;
+    ctx.letterSpacing = '2px';
+    ctx.fillStyle = '#82513a';
+    ctx.fillText(label, 112, 150);
+    ctx.letterSpacing = '0px';
+    if (Number.isInteger(rating) && rating >= 1 && rating <= 5) {
+      ctx.font = '34px "Segoe UI Symbol", sans-serif';
+      ctx.textAlign = 'center';
+      for (let score = 1; score <= 5; score++) {
+        ctx.fillStyle = score <= rating ? ACCENT : '#947451';
+        ctx.fillText(score <= rating ? '★' : '☆', 796 + (score - 1) * 39, 153);
+      }
+      ctx.textAlign = 'start';
+    }
+    drawText(ctx, layout, 112, 492 - layout.used / 2);
+  }
+
+  async function renderCard({ text, title, author, cover, rating }, impression) {
+    const tooLong = impression
+      ? 'Впечатление слишком длинное для одного листа. Сократите текст для изображения.'
+      : 'Цитата слишком длинная для карточки. Выберите фрагмент короче.';
+    if (text.length > 2000) throw new Error(tooLong);
+    const [background, coverImage] = await Promise.all([
+      loadImage(impression ? IMPRESSION_BACKGROUND : BACKGROUND),
+      cover ? loadImage(cover).catch(() => null) : null,
+      document.fonts.load('41px ' + LITERATA, text),
+      document.fonts.load('700 32px ' + LITERATA, title),
+      document.fonts.load('700 22px ' + SANS, 'ВПЕЧАТЛЕНИЕ О КНИГЕ'),
+      document.fonts.load('12px ' + SERIF, author),
+      document.fonts.load('27px ' + SANS, author),
+    ]);
+    const canvas = document.createElement('canvas');
+    canvas.width = WIDTH;
+    canvas.height = HEIGHT;
+    const ctx = canvas.getContext('2d');
+    const layout = fit(ctx, text, { width: 860, height: impression ? 525 : 406, max: 41, min: impression ? 24 : 26,
+      leading: 1.5, family: LITERATA, color: INK, measureInk: true });
+    if (!layout) throw new Error(tooLong);
+    ctx.drawImage(background, 0, 0, WIDTH, HEIGHT);
+    if (impression) drawImpression(ctx, layout, rating);
+    else drawQuote(ctx, layout);
+    drawCover(ctx, coverImage, title, author);
+    const titleLayout = fit(ctx, title, { width: 530, height: 108, max: 32, min: 18,
+      leading: 1.18, family: LITERATA, color: INK, bold: true, truncate: true });
+    const authorLayout = fit(ctx, author, { width: titleLayout.used > 85 ? 230 : 470, height: 36, max: 27, min: 12,
+      leading: 1.1, family: SANS, color: MUTED_INK, truncate: true });
+    drawText(ctx, titleLayout, 412, 880);
+    if (author) drawText(ctx, authorLayout, 412, 888 + titleLayout.used);
+    return toPng(canvas);
+  }
+
+  window.PolkaQuoteCard = { render: (options) => renderCard(options, false) };
+  window.PolkaImpressionCard = { render: (options) => renderCard(options, true) };
 })();
