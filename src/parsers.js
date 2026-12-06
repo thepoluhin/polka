@@ -525,9 +525,8 @@
     return parts.join('/');
   }
 
-  const td = new TextDecoder('utf-8');
   function readText(files, path) {
-    const f = files[path] || files[Object.keys(files).find((k) => k.toLowerCase() === path.toLowerCase())];
+    const f = getFile(files, path);
     return f ? decodeText(f) : null;
   }
   function getFile(files, path) {

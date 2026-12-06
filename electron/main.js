@@ -380,6 +380,10 @@ handle('save-quote-png', (e, data = {}) => saveCardPng(data, {
   title: 'Сохранить цитату как PNG', filename: 'Цитата.png', maxBytes: 8 * 1024 * 1024,
   validSize: (width, height) => width === 1080 && height === 1350,
 }));
+handle('save-impression-png', (e, data = {}) => saveCardPng(data, {
+  title: 'Сохранить впечатление как PNG', filename: 'Впечатление.png', maxBytes: 8 * 1024 * 1024,
+  validSize: (width, height) => width === 1080 && height === 1350,
+}));
 handle('save-notebook-png', (e, data = {}) => saveCardPng(data, {
   title: 'Сохранить разворот как PNG', filename: 'Разворот.png', maxBytes: 12 * 1024 * 1024,
   validSize: (width, height) => width === 1402 && height >= 400 && height <= 8192,

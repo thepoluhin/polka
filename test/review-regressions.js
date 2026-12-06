@@ -59,7 +59,9 @@ async function run() {
         padClipboardRead: async () => notebookClipboard,
         padClipboardWrite: async (data) => {
           await new Promise((resolve) => setTimeout(resolve, 150));
+          if (window.rejectNotebookClipboard) return false;
           notebookClipboard = data;
+          return true;
         },
         netGet: async (url) => url.startsWith('https://translate.googleapis.com/')
           ? { ok: true, text: JSON.stringify({ src: 'en', sentences: [{ trans: 'Проверенный перевод' }] }) }
@@ -107,21 +109,34 @@ async function run() {
       return pad?.pages.join('\n').includes('## Персонажи\nАнна');
     }, id);
 
-    // Оба состояния используют один обработчик записи впечатления.
-    const saveThought = (text) => page.evaluate(async (body) => {
-      document.getElementById('be-ta').value = body;
-      await document.getElementById('be-save').onclick();
-      return document.getElementById('toast').textContent;
-    }, text);
+    await page.evaluate(async () => {
+      const app = window.__polka;
+      await app.goTo(app.R.book.chapters.length - 1, 'last');
+      for (let i = 0, limit = app.R.pages + 1; i < limit && !app.R.endShown; i++) await app.next();
+    });
+    const impressionInput = page.locator('#be-ta');
+    const storedThought = () => page.evaluate((bookId) => JSON.parse(localStorage.getItem('polka.bookNotes') || '{}')[bookId], id);
+    const failedThought = async (text) => {
+      await impressionInput.fill(text);
+      assert.equal((await storedThought()).body, text);
+      await page.waitForFunction(() => document.getElementById('toast').textContent.includes('Не удалось обновить файл дневника'));
+      assert.equal((await storedThought()).pending, true);
+      await page.evaluate(() => { document.getElementById('toast').textContent = ''; });
+    };
     denyRead = true;
-    assert.match(await saveThought('Новая запись'), /Не удалось обновить файл дневника/);
+    await failedThought('Правка при ошибке чтения');
     assert.equal(notes.get(note), original);
     denyRead = false;
     denyWrite = true;
-    assert.match(await saveThought('Новая запись'), /Не удалось обновить файл дневника/);
+    await failedThought('Правка при ошибке записи');
     assert.equal(notes.get(note), original);
     denyWrite = false;
-    assert.match(await saveThought('Новая запись'), /Сохранено в дневник/);
+    await impressionInput.fill('Новая запись');
+    await page.evaluate(() => window.__polka.prev());
+    await page.waitForFunction((bookId) => {
+      const thought = JSON.parse(localStorage.getItem('polka.bookNotes') || '{}')[bookId];
+      return thought?.body === 'Новая запись' && thought.pending === false;
+    }, id);
     assert.equal(notes.get(note).split('Новая запись').length, 2);
     assert.match(notes.get(note), /## Персонажи\nАнна/);
 
@@ -162,6 +177,11 @@ async function run() {
     assert.equal(notes.get(note), beforeQuote);
     assert.match(await page.locator('#qp-status').textContent(), /в дневник не записано/);
     denyRead = false;
+    await page.evaluate((id) => {
+      const quotes = JSON.parse(localStorage.getItem('polka.quotes'));
+      quotes[id][0].t = Date.now() - 24 * 3600 * 1000;
+      localStorage.setItem('polka.quotes', JSON.stringify(quotes));
+    }, id);
     await page.reload();
     await page.waitForFunction(() => window.__polka?.L.entries.length === 3 && !window.__polka.L.scanning);
     await page.evaluate((id) => {
@@ -180,6 +200,10 @@ async function run() {
     await page.keyboard.press('Escape');
     const beforePreview = await savedPosition();
     assert.deepEqual({ ch: beforePreview.ch, off: beforePreview.off }, returnPosition);
+    const homeCard = page.locator('#remember .rm-card').first();
+    await homeCard.click();
+    assert.equal(await homeCard.getByRole('button').count(), 0);
+    assert.ok(await page.locator('#reader').isHidden());
 
     // Открытие записи через вкладку на главной, как при обычном использовании.
     await page.locator('#lib-tabs [data-view="notebook"]').click();
@@ -303,6 +327,16 @@ async function run() {
     assert.deepEqual(tinyPad, ['Первый лист', 'Текст']);
     await page.evaluate(() => window.__pad.close());
 
+    await page.evaluate(() => document.getElementById('btn-settings').click());
+    const panelBox = async () => page.locator('#settings').evaluate((el) => ({ left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth }));
+    await page.locator('#set-tabs [data-tab="pad"]').click();
+    const closedPadPanel = await panelBox();
+    for (const tab of ['text', 'read']) {
+      await page.locator('#set-tabs [data-tab="' + tab + '"]').click();
+      assert.deepEqual(await panelBox(), closedPadPanel, 'Аа keeps the notebook alignment with the notebook closed');
+    }
+    await page.evaluate(() => document.getElementById('btn-settings').click());
+
     await page.evaluate(async () => {
       await window.__pad.open();
       document.querySelector('#btn-settings').click();
@@ -320,7 +354,6 @@ async function run() {
       assert.ok(Math.abs(rects.offset) < 1, 'Аа is centered over the sheet on the ' + tab + ' tab');
       assert.ok(rects.width <= 340, 'Аа retains its standard width where it fits');
     }
-    const panelBox = async () => page.locator('#settings').evaluate((el) => ({ left: el.offsetLeft, width: el.offsetWidth }));
     const standardPanel = await panelBox();
     await page.evaluate(() => document.getElementById('btn-settings').click());
     const handle = page.locator('#pad-width-handle');
@@ -382,6 +415,11 @@ async function run() {
     assert.equal(await page.locator('#pad-sheet').evaluate((sheet) => sheet.offsetWidth), resizedWidth);
     await figure.locator('img').waitFor();
     assert.equal(await figure.evaluate((element) => element.style.width), '45%');
+    await page.evaluate(() => { window.rejectNotebookClipboard = true; });
+    await figure.press('Control+x');
+    await page.getByText('Не удалось воспользоваться буфером обмена', { exact: true }).waitFor();
+    assert.equal(await figure.count(), 1);
+    await page.evaluate(() => { window.rejectNotebookClipboard = false; });
     await figure.press('Control+c');
     await sideText.press('End');
     await sideText.press('Control+v');
@@ -425,6 +463,7 @@ async function run() {
       records[other.id] = { ch: 0, off: 20, pct: .1, t: Date.now() };
       localStorage.setItem('polka.progress', JSON.stringify(records));
     }, id);
+    await page.waitForFunction((id) => !JSON.parse(localStorage.getItem('polka.pads') || '{}')[id]?.pendingDiary, id);
     const recordedPad = await page.evaluate(() => localStorage.getItem('polka.pads'));
     await page.locator('.sh-tab[data-shelf="reading"]').click();
     const currentBook = page.locator('.hb').filter({ has: page.getByRole('button', { name: 'Открыть блокнот', exact: true }) });
@@ -778,6 +817,11 @@ async function run() {
     await illustration.locator('img').waitFor();
     await page.waitForFunction(() => document.querySelector('#pads .nr-body img')?.naturalWidth === 60);
     await illustration.click();
+    await page.evaluate(() => { window.rejectNotebookClipboard = true; });
+    await field.evaluate((editor) => editor.dispatchEvent(new ClipboardEvent('cut', { bubbles: true, cancelable: true })));
+    await page.getByText('Не удалось скопировать из блокнота', { exact: true }).waitFor();
+    assert.equal(await illustration.count(), 1);
+    await page.evaluate(() => { window.rejectNotebookClipboard = false; });
     const sizeGrip = await illustration.locator('.nr-image-grip.resize').boundingBox();
     await page.mouse.move(sizeGrip.x + 6, sizeGrip.y + 6);
     await page.mouse.down();

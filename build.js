@@ -11,8 +11,7 @@ function fontCss() {
       const src = fs.readFileSync(path.join(FS, pkg, w + it + '.css'), 'utf8');
       for (const block of src.split('@font-face').slice(1)) {
         const name = (block.match(/files\/([\w-]+)\.woff2/) || [])[1];
-        if (!name || !/-(cyrillic|latin)-\d/.test(name) || /-(cyrillic|latin)-ext-/.test(name) && !/latin-ext/.test(name)) continue;
-        if (/latin-ext/.test(name)) continue;
+        if (!name || !/-(?:cyrillic|latin)-\d/.test(name)) continue;
         const b64 = fs.readFileSync(path.join(FS, pkg, 'files', name + '.woff2')).toString('base64');
         const range = (block.match(/unicode-range:\s*([^;]+);/) || [])[1];
         css += `@font-face{font-family:'${family}';font-style:${it ? 'italic' : 'normal'};font-weight:${w};font-display:swap;src:url(data:font/woff2;base64,${b64}) format('woff2');unicode-range:${range};}\n`;
@@ -30,9 +29,23 @@ const BUILD_DATE = new Date().toLocaleString('ru-RU', { day: 'numeric', month: '
 const SOUNDS = 'window.POLKA_SOUNDS = ' + JSON.stringify(['page'].map((n) => fs.readFileSync(path.join(__dirname, 'src/sounds', n + '.ogg')).toString('base64'))) + ';';
 const quoteBackground = src('quote-card-background.svg');
 const base64 = (value) => Buffer.from(value).toString('base64');
-const quoteCard = src('quote-card.js').replace('__QUOTE_BACKGROUND__', base64(quoteBackground));
+const shareAccent = quoteBackground.match(/<g id="quote-marks" fill="(#[\da-f]+)">/i)[1];
+const shareText = (script) => script
+  .replace('__SHARE_INK__', '#392c20')
+  .replace('__SHARE_MUTED_INK__', '#71604e');
+const impressionBackground = quoteBackground.replace(/<g id="quote-marks"[^>]*>[\s\S]*?<\/g>\s*<\/g>/, '');
+const quoteCard = shareText(src('quote-card.js'))
+  .replace('__QUOTE_BACKGROUND__', base64(quoteBackground))
+  .replace('__IMPRESSION_BACKGROUND__', base64(impressionBackground))
+  .replace('__SHARE_ACCENT__', shareAccent);
 const brand = quoteBackground.match(/<g id="polka-brand"[^>]*>[\s\S]+?<\/g>/)[0];
-const notebookExport = src('notebook-export.js')
+const shareMat = quoteBackground.match(/<rect id="share-mat"[^>]*\/>/)[0].replace('width="1080" height="1350"', 'width="100%" height="100%"');
+const sheetLayers = quoteBackground.match(/<g id="share-sheet"[^>]*>[\s\S]*?<\/g>/)[0];
+const sheetFilters = Array.from(quoteBackground.matchAll(/<filter id="(?:shadow|edge)"[^>]*>[\s\S]*?<\/filter>/g), ([filter]) => filter).join('');
+const notebookPaper = `<svg xmlns="http://www.w3.org/2000/svg" width="__WIDTH__" height="__HEIGHT__">`
+  + `<defs>${sheetFilters}<path id="sheet" d="M48 44H__RIGHT__V__BOTTOM__H48Z"/></defs>${shareMat}${sheetLayers}</svg>`;
+const notebookExport = shareText(src('notebook-export.js'))
+  .replace('__NOTEBOOK_EXPORT_PAPER__', () => JSON.stringify(notebookPaper))
   .replace('__NOTEBOOK_EXPORT_BRAND__', base64('<svg xmlns="http://www.w3.org/2000/svg" viewBox="892 1145 134 140">' + brand + '</svg>'))
   .replace('__NOTEBOOK_EXPORT_QUILL__', fs.readFileSync(path.join(__dirname, 'src/notebook-export-quill.png')).toString('base64'));
 const notebookCover = fs.readFileSync(path.join(__dirname, 'src/notebook-cover.webp')).toString('base64');

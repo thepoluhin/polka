@@ -2,6 +2,7 @@
   'use strict';
 
   const SVG = 'http://www.w3.org/2000/svg';
+  const paperTemplate = __NOTEBOOK_EXPORT_PAPER__;
   const width = 1402;
   const margin = 118;
   const spreadWidth = width - 2 * margin;
@@ -160,7 +161,7 @@
   async function render(spread, { title, standalone, coverReady }) {
     const titleFont = '64px Literata, Georgia, serif';
     const caption = standalone ? 'Блокнот' : 'Заметки к книге';
-    const captionFont = standalone ? '32px "Segoe Script", "Segoe Print", cursive' : '28px Literata, Georgia, serif';
+    const captionFont = '28px Literata, Georgia, serif';
     const [brand, quill] = await Promise.all([
       loadImage('data:image/svg+xml;base64,__NOTEBOOK_EXPORT_BRAND__'),
       loadImage('data:image/png;base64,__NOTEBOOK_EXPORT_QUILL__'),
@@ -189,20 +190,19 @@
     const spreadY = 176 + (titleLines.length - 1) * 76;
     const spreadHeight = fragment.height - 2 * spill;
     const captionY = spreadY + spreadHeight + 82;
-    const quillY = spreadY + Math.max(spreadHeight - 180, clearance);
+    const quillY = Math.max(captionY - 178, spreadY + clearance);
     canvas.height = Math.max(spreadY + spreadHeight + 128, Math.ceil(quillY + quillHeight + 38));
 
-    const paper = ctx.createLinearGradient(0, 0, width, canvas.height);
-    paper.addColorStop(0, '#f5e8d6');
-    paper.addColorStop(1, '#f3e3cf');
-    ctx.fillStyle = paper;
-    ctx.fillRect(0, 0, width, canvas.height);
+    const paper = paperTemplate.replace('__WIDTH__', width).replace('__HEIGHT__', canvas.height)
+      .replace('__RIGHT__', width - 44).replace('__BOTTOM__', canvas.height - 32);
+    const background = await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(paper));
+    ctx.drawImage(background, 0, 0);
     ctx.drawImage(page, margin - spill, spreadY - spill);
     ctx.font = titleFont;
-    ctx.fillStyle = '#37291c';
+    ctx.fillStyle = '__SHARE_INK__';
     titleLines.forEach((line, i) => ctx.fillText(line, leftEdge, 111 + i * 76));
     ctx.font = captionFont;
-    ctx.fillStyle = '#74614f';
+    ctx.fillStyle = '__SHARE_MUTED_INK__';
     ctx.fillText(caption, leftEdge, captionY);
     ctx.drawImage(brand, rightEdge - 82, 65, 82, 82 * brand.naturalHeight / brand.naturalWidth);
     ctx.drawImage(quill, quillX, quillY, quillWidth, quillHeight);

@@ -1992,6 +1992,31 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && autoOn()) autoSchedule(); });
 
   // ---------- последняя страница: «Книга прочитана» и впечатление о книге ----------
+  let endThoughtTimer;
+  let endThoughtPending;
+
+  function flushEndThought() {
+    clearTimeout(endThoughtTimer);
+    if (!endThoughtPending) return;
+    const { ctx, entry } = endThoughtPending;
+    endThoughtPending = null;
+    flushBookThoughts(ctx, entry).then((status) => {
+      if (status.failed && isPendingBookThought(ctx.id, entry)) toast(status.message, 5000);
+    });
+  }
+
+  function mountEndRating(value) {
+    mountBookRating($('be-rating'), value, async (rating) => {
+      if (!R.book || R.filePreview) return;
+      const ctx = noteCtx();
+      const status = await saveBookRating(rating, ctx);
+      if (status.failed && R.endShown && R.id === ctx.id && +$('be-rating').dataset.rating === rating) {
+        if (rating !== bookRating(ctx.id)) mountEndRating(bookRating(ctx.id));
+        toast(status.message, 5000);
+      }
+    });
+  }
+
   function mountBookRating(host, value, onChange) {
     host.innerHTML = '<div class="book-rating" role="group" aria-label="Оценка книги">' +
       [1, 2, 3, 4, 5].map((score) => '<button type="button" class="book-star" data-score="' + score + '" aria-label="Оценка ' + score + ' из 5" aria-pressed="false">☆</button>').join('') + '</div>';
@@ -2027,7 +2052,8 @@
     $('be-title').textContent = R.book.title || R.entry.name.replace(BOOK_RE, '');
     $('be-author').textContent = R.book.authors.join(', ');
     $('be-ta').value = (allBookThoughts()[R.id] || {}).body || '';
-    mountBookRating($('be-rating'), bookRating(R.id));
+    $('be-share').hidden = R.filePreview || !$('be-ta').value.trim();
+    mountEndRating(bookRating(R.id));
     $('be-notes').textContent = n ? 'Цитаты · ' + n : 'Цитаты';
     $('be-notes').hidden = !n;
     el.hidden = false; R.endShown = true;
@@ -2041,29 +2067,34 @@
   }
   function hideBookEnd(quiet) {
     if (!R.endShown) return;
+    flushEndThought();
     $('book-end').hidden = true; R.endShown = false; reader.classList.remove('at-end');
     if (!quiet) turnSound('slide', 0.44);
   }
-  $('be-ta').addEventListener('input', () => autoGrow($('be-ta')));
+  $('be-ta').addEventListener('input', () => {
+    const input = $('be-ta');
+    autoGrow(input);
+    $('be-share').hidden = R.filePreview || !input.value.trim();
+    if (!R.book || !R.endShown || R.filePreview) return;
+    const ctx = noteCtx(), body = input.value.trimEnd();
+    if (body === (allBookThoughts()[ctx.id]?.body || '')) return;
+    const entry = storeBookThoughts(body, ctx.id);
+    if (!entry) return;
+    if (entry.pending) {
+      endThoughtPending = { ctx, entry };
+      clearTimeout(endThoughtTimer);
+      endThoughtTimer = setTimeout(flushEndThought, 500);
+    }
+  });
+  $('be-ta').addEventListener('blur', flushEndThought);
+  window.addEventListener('pagehide', flushEndThought);
+  window.addEventListener('beforeunload', flushEndThought);
   $('be-ta').addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') { ev.stopPropagation(); $('be-ta').blur(); }
-    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); $('be-save').click(); }
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); flushEndThought(); }
   });
-  $('be-save').onclick = async () => {
-    if (R.filePreview) return;
-    const body = $('be-ta').value.replace(/\s+$/, '');
-    const ctx = noteCtx(), rating = $('be-rating').dataset.rating;
-    const thought = allBookThoughts()[ctx.id], savedRating = bookRatings()[ctx.id];
-    const jobs = [];
-    if (body !== (thought?.body || '') || thought?.pending) jobs.push(saveBookThoughts(body, ctx));
-    if (rating != null && (Number(rating) !== bookRating(ctx.id) || savedRating?.pending)) jobs.push(saveBookRating(Number(rating), ctx));
-    if (!jobs.length) return;
-    const statuses = await Promise.all(jobs);
-    const failure = statuses.find((status) => status.failed);
-    toast(failure ? failure.message : jobs.length > 1 ? 'Впечатление и оценка сохранены' : statuses[0].message, failure ? 5000 : undefined);
-  };
-  $('be-lib').onclick = () => closeBook(false);
   $('be-notes').onclick = () => openToc('quotes');
+  $('be-share').onclick = () => previewBookImpression($('be-ta').value, +$('be-rating').dataset.rating, $('be-share'));
 
   // ---------- «Фокус» ----------
   // «Абзац»: ярко только абзац, который читаете; «Предложение»: только предложение;
@@ -3115,7 +3146,7 @@
 
   // клавиатура
   document.addEventListener('keydown', (ev) => {
-    if (document.querySelector('.reader-choice[open]')) return;
+    if (sharePreview.open || document.querySelector('.reader-choice[open]')) return;
     if (ev.key === 'F1') { ev.preventDefault(); toggleHelp(); return; }
     if (!$('help').hidden) { if (ev.key === 'Escape') { ev.preventDefault(); toggleHelp(false); } return; }
     if (!zoomEl.hidden) {
@@ -3288,14 +3319,18 @@
     const s = currentSelection(); if (!s) return;
     if (b.dataset.act === 'share') {
       const selectedBook = R.book, chapter = R.ch;
+      const range = s.range.cloneRange();
       $('sel-status').textContent = '';
-      const result = await copyQuoteCard(s.text, b);
+      const result = await previewQuoteCard(s.text, b, null, () => {
+        if (reader.hidden || selectedBook !== R.book || chapter !== R.ch || !flow.contains(range.commonAncestorContainer)) return;
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        showSelBar();
+      });
       if (selBar.hidden || selectedBook !== R.book || chapter !== R.ch || !sameSelection(s, currentSelection())) return;
       if (result?.error) {
         $('sel-status').textContent = result.error;
-        showSelBar();
-      } else if (result?.copied) {
-        $('sel-status').textContent = result.message;
         showSelBar();
       }
       return;
@@ -3597,7 +3632,6 @@
     if (it) { Object.assign(it, patch); kind === 'note' ? setBookNotes(list) : setBookQuotes(list); }
     return it ? Object.assign({ kind }, it) : null;
   }
-  const updateQuote = (id, patch) => updateItem('quote', id, patch);
   const allItems = () => bookQuotes().map((q) => Object.assign({ kind: 'quote' }, q)).concat(bookNotes().map((n) => Object.assign({ kind: 'note' }, n)))
     .sort((a, b) => a.ch - b.ch || a.off - b.off);
   const allBookThoughts = () => LS.get('bookNotes', {});
@@ -3797,10 +3831,10 @@
     lines[blk.foot] = footLine(it, ctx || noteCtx());
     await native.noteWrite(it.file, tidy(lines));
   });
-  const removeItemBlock = (file, id) => serial(async () => {
-    if (!file) return;
+  const removeItemBlock = (file, id, shouldRemove = () => true) => serial(async () => {
+    if (!file || !shouldRemove()) return;
     const md = await native.noteRead(file);
-    if (md == null) return;
+    if (md == null || !shouldRemove()) return;
     const lines = md.split('\n');
     const blk = findBlock(lines, id);
     if (!blk) return;
@@ -3808,12 +3842,14 @@
     await native.noteWrite(file, tidy(lines));
   });
   // «Мои мысли о книге» — раздел вверху заметки книги
-  const writeBookThoughts = (body, ctx) => serial(async () => {
-    ctx = ctx || noteCtx();
+  const writeBookThoughts = (ctx, entry) => serial(async () => {
+    if (!isPendingBookThought(ctx.id, entry)) return true;
     const p = await ensureBookNote(ctx);
     if (!p) return null;
     const md = await readNoteForUpdate(p);
     if (!noteBelongs(md, ctx.id)) throw new Error('Файл дневника относится к другой книге');
+    if (!isPendingBookThought(ctx.id, entry)) return true;
+    const body = entry.body;
     const lines = md.split('\n');
     const r = bookThoughtsRange(lines);
     const at = r ? r.at : sectionStart(lines);
@@ -3824,17 +3860,25 @@
     return p;
   });
 
-  async function saveBookThoughts(body, ctx) {
-    const local = body.trim() ? 'Сохранено в Полке' : 'Впечатление удалено в Полке';
-    const entry = { body, t: Date.now(), pending: !!native };
+  function storeBookThoughts(body, id) {
+    const entry = { body, t: Date.now(), rev: newId('bt'), pending: !!native };
     const all = allBookThoughts();
-    if (body.trim() || native) all[ctx.id] = entry; else delete all[ctx.id];
-    if (!LS.set('bookNotes', all)) return { message: 'Не удалось сохранить впечатление в Полке', failed: true };
-    if (!native) return { message: local };
+    if (body.trim() || native) all[id] = entry; else delete all[id];
+    return LS.set('bookNotes', all) ? entry : null;
+  }
+
+  function isPendingBookThought(id, entry, current = allBookThoughts()[id]) {
+    return !!current?.pending && (entry.rev ? current.rev === entry.rev : current.t === entry.t && current.body === entry.body);
+  }
+
+  async function flushBookThoughts(ctx, entry) {
+    const body = entry.body;
+    const local = body.trim() ? 'Сохранено в Полке' : 'Впечатление удалено в Полке';
+    if (!entry.pending) return { message: local };
     try {
-      if (await writeBookThoughts(body, ctx)) {
+      if (await writeBookThoughts(ctx, entry)) {
         const current = allBookThoughts();
-        if (current[ctx.id]?.pending && current[ctx.id].t === entry.t && current[ctx.id].body === body) {
+        if (isPendingBookThought(ctx.id, entry, current[ctx.id])) {
           if (body.trim()) current[ctx.id].pending = false; else delete current[ctx.id];
           LS.set('bookNotes', current);
         }
@@ -3845,6 +3889,12 @@
       console.error(err);
       return { message: local + '. Не удалось обновить файл дневника', failed: true };
     }
+  }
+
+  async function saveBookThoughts(body, ctx) {
+    const entry = storeBookThoughts(body, ctx.id);
+    if (!entry) return { message: 'Не удалось сохранить впечатление в Полке', failed: true };
+    return flushBookThoughts(ctx, entry);
   }
 
   const flushBookRating = (ctx, entry) => serial(async () => {
@@ -3902,6 +3952,8 @@
     let changed = 0, restored = 0, removed = 0;
     const lists = { quote: bookQuotes(), note: bookNotes() };
     if (p) {
+      const thoughtAtRead = allBookThoughts()[ctx.id];
+      const ratingAtRead = bookRatings()[ctx.id];
       const md = await native.noteRead(p);
       if (md == null) return;
       // заметка автора: ссылка на эту книгу есть и не испорчена
@@ -3910,15 +3962,17 @@
       if (R.book !== book) return;
       const lines = md.split('\n');
       const ratings = bookRatings();
-      if (!ratings[ctx.id]?.pending) {
+      const currentRating = ratings[ctx.id];
+      if (!ratingAtRead?.pending && !currentRating?.pending && currentRating?.rev === ratingAtRead?.rev && currentRating?.score === ratingAtRead?.score) {
         const savedRating = bookRating(ctx.id), diaryRating = DiaryMarkdown.readBookRating(lines);
         if (savedRating !== diaryRating) {
           if (diaryRating) ratings[ctx.id] = { score: diaryRating };
           else delete ratings[ctx.id];
-          if (LS.set('bookRatings', ratings) && R.endShown && +$('be-rating').dataset.rating === savedRating) mountBookRating($('be-rating'), diaryRating);
+          if (LS.set('bookRatings', ratings) && R.endShown && +$('be-rating').dataset.rating === savedRating) mountEndRating(diaryRating);
         }
       }
       const ids = new Set();
+      const pendingDeleteIds = new Set(LS.get('pendingDeletes', []).map((entry) => entry.id));
       for (const kind of ['quote', 'note']) {
         for (const it of lists[kind].slice()) {
           ids.add(it.id);
@@ -3944,7 +3998,7 @@
         if (!/^>/.test(l) || !/\[открыть в Полке\]\(polka:/.test(l)) return;
         const link = (l.match(/\((polka:[^)\s]+)\)/) || [])[1];
         const id = linkParam(link, 'q') || linkParam(link, 'n');
-        if (!id || ids.has(id) || !bookKeyMatches(linkParam(link, 'book'), ctx.id)) return;
+        if (!id || ids.has(id) || pendingDeleteIds.has(id) || deletedDiaryItems.has(id) || !bookKeyMatches(linkParam(link, 'book'), ctx.id)) return;
         const blk = findBlock(lines, id);
         if (!blk) return;
         const f = parseBlock(lines, blk);
@@ -3959,8 +4013,19 @@
       const r = bookThoughtsRange(lines);
       const bt = r ? lines.slice(r.at + 1, r.e).join('\n').trim() : '';
       const all = allBookThoughts();
-      if (bt && !all[R.id]?.pending && bt !== ((all[R.id] || {}).body || '').trim()) { all[R.id] = { body: bt, t: Date.now() }; LS.set('bookNotes', all); changed++; }
-      if (!bt && all[R.id] && r === null && (all[R.id].body || '').trim()) { /* в файле раздела нет — оставляем как есть */ }
+      const saved = all[ctx.id];
+      if (bt && !thoughtAtRead?.pending && !saved?.pending && saved?.rev === thoughtAtRead?.rev &&
+          saved?.t === thoughtAtRead?.t && saved?.body === thoughtAtRead?.body && bt !== (saved?.body || '').trim()) {
+        all[ctx.id] = { body: bt, t: Date.now() };
+        if (LS.set('bookNotes', all)) {
+          const input = $('be-ta');
+          if (R.endShown && input.value === (saved?.body || '')) {
+            input.value = bt;
+            $('be-share').hidden = false;
+          }
+          changed++;
+        }
+      }
     }
     // записи, лежащие в чужой (общей) заметке — переносим в свою
     let own = p;
@@ -3991,13 +4056,25 @@
 
   // ---- удаление с возможностью отменить ----
   // блок из файла убирается через несколько секунд; если программу закрыли раньше — при следующем запуске
-  async function runPendingDeletes() {
-    const pend = LS.get('pendingDeletes', []);
-    if (!pend.length || !native) return;
-    for (const d of pend) {
-      await removeItemBlock(d.file, d.id);
-      LS.set('pendingDeletes', LS.get('pendingDeletes', []).filter((x) => x.file !== d.file || x.id !== d.id));
+  const deleteGraceTimers = new Map();
+  const deletedDiaryItems = new Set();
+  const hasPendingDelete = ({ file, id }) => LS.get('pendingDeletes', []).some((entry) => entry.file === file && entry.id === id);
+  const forgetPendingDelete = ({ file, id }) => LS.set('pendingDeletes', LS.get('pendingDeletes', []).filter((entry) => entry.file !== file || entry.id !== id));
+
+  async function flushPendingDelete(entry) {
+    if (deleteGraceTimers.has(entry.id) || !hasPendingDelete(entry)) return;
+    deletedDiaryItems.add(entry.id);
+    try {
+      await removeItemBlock(entry.file, entry.id, () => hasPendingDelete(entry));
+      forgetPendingDelete(entry);
+    } catch (error) {
+      console.warn('Не удалось завершить удаление из дневника', error);
     }
+  }
+
+  async function runPendingDeletes() {
+    if (!native) return;
+    for (const entry of LS.get('pendingDeletes', [])) await flushPendingDelete(entry);
   }
 
   // переезд со старой схемы «файл на цитату» (при открытии книги)
@@ -4037,6 +4114,9 @@
     }
     const rating = bookRatings()[ctx.id];
     if (rating?.pending) await flushBookRating(ctx, rating);
+    if (R.book !== book) return;
+    const thought = allBookThoughts()[ctx.id];
+    if (thought?.pending) await flushBookThoughts(ctx, thought);
     if (R.book !== book) return;
     await syncBook();
     if (R.book !== book) return;
@@ -4169,8 +4249,68 @@
     return '';
   }
 
+  const sharePreview = $('share-preview');
+
+  function showSharePreview(blob, { title, name, savePng, trigger, onClose }) {
+    if (sharePreview.open) return;
+    const image = $('share-preview-png');
+    const close = $('share-preview-close');
+    const copy = $('share-preview-copy');
+    const save = $('share-preview-save');
+    const status = $('share-preview-status');
+    const url = URL.createObjectURL(blob);
+    let busy = false;
+    $('share-preview-title').textContent = image.alt = title;
+    image.src = url;
+    status.textContent = '';
+
+    async function runAction(button, action, failure) {
+      if (busy) return;
+      busy = true;
+      for (const control of [close, copy, save]) control.disabled = true;
+      status.textContent = '';
+      try {
+        status.textContent = await action();
+      } catch (error) {
+        console.warn(failure, error);
+        status.textContent = failure;
+      } finally {
+        busy = false;
+        for (const control of [close, copy, save]) control.disabled = false;
+        button.focus();
+      }
+    }
+
+    close.onclick = () => sharePreview.close();
+    copy.onclick = () => runAction(copy, async () => {
+      await copyPadImage(blob);
+      return 'Изображение скопировано';
+    }, 'Не удалось скопировать изображение');
+    save.onclick = () => runAction(save, async () => {
+      if (savePng) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        return await savePng({ name, bytes }) ? 'Изображение сохранено' : '';
+      }
+      const link = document.createElement('a');
+      link.download = name;
+      link.href = URL.createObjectURL(blob);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      return '';
+    }, 'Не удалось сохранить изображение');
+    sharePreview.oncancel = (event) => { if (busy) event.preventDefault(); };
+    sharePreview.onclose = () => {
+      image.removeAttribute('src');
+      URL.revokeObjectURL(url);
+      close.onclick = copy.onclick = save.onclick = sharePreview.oncancel = sharePreview.onclose = null;
+      onClose?.();
+      if (trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+    sharePreview.showModal();
+  }
+
   let exportingQuote = false;
-  async function copyQuoteCard(text, button, saved) {
+  async function previewQuoteCard(text, button, saved, onClose) {
     if (exportingQuote || (!saved && !R.book)) return;
     exportingQuote = true;
     button.disabled = true;
@@ -4180,34 +4320,11 @@
       const author = (saved ? [saved.author || ''] : R.book.authors).map((name) => normalizeQuoteText(name).replace(/\n/g, ' ')).filter(Boolean).join(', ') || 'Неизвестный автор';
       const cover = saved ? saved.cover : R.book.cover || L.metas[R.id]?.cover;
       const typeset = text.split('\n').map(typoText).join('\n');
-      const options = { text: typeset, title, author, cover };
-      if (native?.saveQuotePng) {
-        const blob = await window.PolkaQuoteCard.render(options);
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        const name = (title + ' — цитата').slice(0, 110) + '.png';
-        const copying = native.padClipboardWrite?.({ image: bytes }).catch(() => false);
-        await native.saveQuotePng({ name, bytes });
-        await copying;
-        return;
-      }
-      if (native?.padClipboardWrite) {
-        const blob = await window.PolkaQuoteCard.render(options);
-        const copied = await native.padClipboardWrite({ image: new Uint8Array(await blob.arrayBuffer()) }).catch(() => false);
-        if (!copied) throw new Error('Не удалось скопировать карточку');
-      } else {
-        if (!navigator.clipboard?.write || !window.ClipboardItem) {
-          throw new Error('Буфер обмена в этом браузере недоступен');
-        }
-        // Браузер запрашивает запись во время клика, пока карточка ещё рисуется.
-        const png = window.PolkaQuoteCard.render(options);
-        const [rendered, copied] = await Promise.allSettled([png,
-          navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])]);
-        if (rendered.status === 'rejected') throw rendered.reason;
-        if (copied.status === 'rejected') throw new Error('Не удалось скопировать карточку');
-      }
-      return { copied: true, message: 'Карточка скопирована в буфер' };
+      const blob = await window.PolkaQuoteCard.render({ text: typeset, title, author, cover });
+      const name = (title + ' — цитата').slice(0, 110) + '.png';
+      showSharePreview(blob, { title: 'Карточка цитаты', name, savePng: native?.saveQuotePng, trigger: button, onClose });
     } catch (err) {
-      return { error: err.message || 'Не удалось скопировать карточку' };
+      return { error: err.message || 'Не удалось создать карточку' };
     } finally {
       exportingQuote = false;
       button.disabled = false;
@@ -4356,8 +4473,8 @@
     const openedQuote = pop;
     const text = pop.mode === 'draft' ? pop.s.text : originalQuoteText(itemById(pop.kind, pop.id));
     quoteNotice('');
-    const result = await copyQuoteCard(text, qpShare);
-    if (pop === openedQuote && !quotePop.hidden && result) quoteNotice(result.error || result.message || '', !!result.error);
+    const result = await previewQuoteCard(text, qpShare);
+    if (pop === openedQuote && !quotePop.hidden && result?.error) quoteNotice(result.error, true);
   };
   qpBody.addEventListener('input', () => { autoGrow(qpBody); if (pop) syncPopButtons(); });
   qpBody.addEventListener('keydown', (ev) => {
@@ -4486,22 +4603,29 @@
     if (kind === 'note') setBookNotes(bookNotes().filter((x) => x.id !== it.id));
     else setBookQuotes(bookQuotes().filter((x) => x.id !== it.id));
     paintQuotes(); refreshLists();
-    if (native && it.file) LS.set('pendingDeletes', LS.get('pendingDeletes', []).concat({ file: it.file, id: it.id }));
-    let undone = false;
+    const pending = native && it.file ? { file: it.file, id: it.id } : null;
+    if (pending) {
+      deletedDiaryItems.add(it.id);
+      LS.set('pendingDeletes', LS.get('pendingDeletes', []).concat(pending));
+    }
     toastAction('Цитата удалена', 'Отменить', () => {
-      undone = true;
-      LS.set('pendingDeletes', LS.get('pendingDeletes', []).filter((d) => d.id !== it.id));
+      if (pending) {
+        clearTimeout(deleteGraceTimers.get(it.id));
+        deleteGraceTimers.delete(it.id);
+        deletedDiaryItems.delete(it.id);
+        forgetPendingDelete(pending);
+      }
       const store = kind === 'note' ? 'notes' : 'quotes';
       const all = LS.get(store, {});
       all[bookId] = (all[bookId] || []).concat(backup).sort((a, b) => a.ch - b.ch || a.off - b.off);
       LS.set(store, all);
       if (R.id === bookId) { paintQuotes(); refreshLists(); }
       toast('Восстановлено');
-    }, 6000, async () => {
-      if (undone || !native || !it.file) return;
-      LS.set('pendingDeletes', LS.get('pendingDeletes', []).filter((d) => d.id !== it.id));
-      await removeItemBlock(it.file, it.id);
-    });
+    }, 6000);
+    if (pending) deleteGraceTimers.set(it.id, setTimeout(() => {
+      deleteGraceTimers.delete(it.id);
+      flushPendingDelete(pending);
+    }, 6000));
   }
 
   // у каждого тега свой постоянный цвет
@@ -4598,6 +4722,29 @@
   // текст мысли: ссылки [[…]] — просто цветным словом
   const wikiHtml = (t) => esc(t).replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (m, a, b) => '<span class="wl">' + (b || a) + '</span>');
 
+  async function previewBookImpression(body, rating, button) {
+    if (!R.book || R.filePreview || button.disabled || sharePreview.open || !body.trim()) return;
+    const book = R.book;
+    const title = bookTitle() || 'Без названия';
+    const author = book.authors.join(', ') || bookAuthor();
+    const cover = book.cover || L.metas[R.id]?.cover;
+    const plain = document.createElement('template');
+    plain.innerHTML = wikiHtml(body);
+    const text = plain.content.textContent.trim().split(/\r?\n/).map((line) => typoText(line.trim())).join('\n');
+    const name = (title.slice(0, 96) + ' — впечатление.png').replace(/[<>:"/\\|?*]/g, '');
+    button.disabled = true;
+    try {
+      const blob = await window.PolkaImpressionCard.render({ text, title, author, cover, rating });
+      if (!reader.hidden && R.book === book && button.isConnected && !button.hidden) {
+        showSharePreview(blob, { title: 'Впечатление о книге', name, savePng: native?.saveImpressionPng, trigger: button });
+      }
+    } catch (error) {
+      toast(error.message || 'Не удалось создать изображение впечатления');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   // вкладка «Цитаты»
   function renderQuotesList() {
     const list = allItems();
@@ -4641,6 +4788,8 @@
         '<div class="bn-head">Общее впечатление</div>' +
         '<div id="bn-rating"></div>' +
         '<div class="bn-view' + (bt ? '' : ' is-empty') + '" id="bn-view">' + (bt ? wikiHtml(bt).replace(/\n/g, '<br>') : 'Впечатление о книге…') + '</div>' +
+        (bt.trim() ? '<div class="bn-share-row" id="bn-share-row"><button type="button" class="link-btn impression-share qp-export" id="bn-share">' +
+          qpShare.querySelector('svg').outerHTML + 'Поделиться</button></div>' : '') +
         '<div class="bn-edit" id="bn-edit" hidden><div class="ta-wrap"><textarea id="bn-ta" placeholder="Мои мысли о книге…"></textarea><div class="qp-suggest link-suggest" id="bn-link-suggest" hidden></div></div>' +
           '<div class="bn-foot"><button class="link-btn" id="bn-cancel">Отмена</button><button class="qp-save" id="bn-save">Сохранить</button></div></div>' +
       '</div>' + info +
@@ -4655,11 +4804,14 @@
       toast(status.message, status.failed ? 5000 : undefined);
     });
     const ta = $('bn-ta');
+    const share = $('bn-share');
+    const shareRow = $('bn-share-row');
+    if (share) share.onclick = () => previewBookImpression(bt, +$('bn-rating').dataset.rating, share);
     attachLinkSuggest(ta, $('bn-link-suggest'));
     ta.addEventListener('input', () => autoGrow(ta));
     ta.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); $('bn-save').click(); } if (ev.key === 'Escape') { ev.stopPropagation(); $('bn-cancel').click(); } });
-    $('bn-view').onclick = () => { $('bn-view').hidden = true; $('bn-edit').hidden = false; ta.value = bt; autoGrow(ta); ta.focus(); };
-    $('bn-cancel').onclick = () => { $('bn-view').hidden = false; $('bn-edit').hidden = true; };
+    $('bn-view').onclick = () => { $('bn-view').hidden = true; $('bn-edit').hidden = false; if (shareRow) shareRow.hidden = true; ta.value = bt; autoGrow(ta); ta.focus(); };
+    $('bn-cancel').onclick = () => { $('bn-view').hidden = false; $('bn-edit').hidden = true; if (shareRow) shareRow.hidden = false; };
     $('bn-save').onclick = async () => {
       const body = ta.value.replace(/\s+$/, '');
       const ctx = noteCtx();
@@ -4808,6 +4960,7 @@
   (async () => { const v = native && native.version ? await native.version() : 'веб-версия'; const b = document.querySelector('.lib-brand'); if (b) b.title = 'Полка ' + v + ' · сборка ' + BUILD_DATE; })();
 
   document.addEventListener('mousedown', (ev) => {
+    if (sharePreview.open) return;
     if (!infoCard.hidden && !ev.target.closest('#info-card')) { infoCard.hidden = true; R.cardToken = null; }
     if (!quotePop.hidden && !ev.target.closest('#quote-pop') && !ev.target.closest('.note-pin')) { if (popDirty()) confirmLeave(); else hideQuotePop(); }
   });
@@ -5230,19 +5383,18 @@
   function renderRemember(force) {
     const box = $('remember');
     const pool = S.remember !== false && NB.view === 'books' && !L.query.trim() && L.entries.length ? rememberPool() : [];
-    if (!pool.length) { box.hidden = true; R.remItems = []; return; }
-    const items = R.remItems = pickRemember(pool, force);
+    if (!pool.length) { box.hidden = true; return; }
+    const items = pickRemember(pool, force);
     box.classList.toggle('rm-single', items.length < 2);
     box.innerHTML = '<div class="rm-head"><div class="rm-kicker">Из прочитанного</div><div class="rm-actions">' +
       (pool.length > 1 ? '<button data-rm="more"' + (pool.length === 2 ? ' class="rm-more-narrow"' : '') + '>Ещё</button>' : '') +
       '<button data-rm="off">Больше не показывать</button></div></div>' +
-      '<div class="rm-cards">' + items.map((it, index) => {
+      '<div class="rm-cards">' + items.map((it) => {
         const b = bookLabel(it.book), body = it.kind === 'note' ? it.body : it.note;
         return '<article class="rm-card">' +
           (it.text ? '<div class="rm-quote">' + esc('«' + shorten(it.text, 420) + '»') + '</div>' : '') +
           (body ? '<div class="rm-thought">' + wikiHtml(shorten(body, 300)) + '</div>' : '') +
-          '<div class="rm-src">' + (b.author ? '<b>' + esc(b.author) + '</b> · ' : '') + esc(b.title) + ' · сохранено ' + uiDate(it.t) + '</div>' +
-          '<button class="rm-pri" data-rm="open" data-rm-index="' + index + '">Открыть в книге</button></article>';
+          '<div class="rm-src">' + (b.author ? '<b>' + esc(b.author) + '</b> · ' : '') + esc(b.title) + ' · сохранено ' + uiDate(it.t) + '</div></article>';
       }).join('') + '</div>';
     if (force) { box.classList.remove('rm-in'); void box.offsetWidth; box.classList.add('rm-in'); }
     box.hidden = false;
@@ -5250,9 +5402,7 @@
   function libClick(ev) {
     const rm = ev.target.closest('[data-rm]');
     if (rm) {
-      const it = R.remItems?.[Number(rm.dataset.rmIndex)];
-      if (rm.dataset.rm === 'open' && it) openLibraryItem(it.book, it);
-      else if (rm.dataset.rm === 'more') { renderRemember(true); renderShelves(); }
+      if (rm.dataset.rm === 'more') { renderRemember(true); renderShelves(); }
       else if (rm.dataset.rm === 'off') {
         changeSetting('remember', false);
         toastAction('Блок «Вспомнить» скрыт. Вернуть можно в настройках «Аа».', 'Вернуть', () => changeSetting('remember', true), 7000);
@@ -5266,8 +5416,8 @@
       if (it && share) {
         const meta = L.metas[it.book];
         const book = bookLabel(it.book);
-        copyQuoteCard(it.text, share, { title: book.title, author: meta?.authors?.join(', ') || book.author, cover: meta?.cover })
-          .then((result) => { if (result?.error || result?.message) toast(result.error || result.message); });
+        previewQuoteCard(it.text, share, { title: book.title, author: meta?.authors?.join(', ') || book.author, cover: meta?.cover })
+          .then((result) => { if (result?.error) toast(result.error); });
       } else if (it) openLibraryItem(it.book, it);
       return true;
     }
@@ -5296,7 +5446,8 @@
   // Хранится в polka.pads: { [id книги]: { pages: [текст листа…], t, title, author } }.
   // Сохраняется сам — при закрытии и через секунду тишины. В дневнике — раздел «## Блокнот» в файле книги,
   // листы разделены строкой «---».
-  const pads = () => LS.get('pads', {});
+  const padRecords = () => LS.get('pads', {});
+  const pads = () => Object.fromEntries(Object.entries(padRecords()).filter(([, record]) => !record.deleted));
   const ownNotebooks = () => LS.get('ownNotebooks', {});
   const ownNotebook = (id) => ownNotebooks()[id];
   const PAD_COLORS = {
@@ -5414,41 +5565,56 @@
       diaryPadImages.add(exported);
     }
   }
-  const padOf = (id) => { const x = pads()[id]; return x ? { ...x, pages: x.format === 2 ? x.pages.slice() : x.pages.map(withoutPadLinks) } : null; };
+  const padOf = (id) => { const x = padRecords()[id]; return x && !x.deleted ? { ...x, pages: x.format === 2 ? x.pages.slice() : x.pages.map(withoutPadLinks) } : null; };
   const padText = (x) => x?.format === 2 ? NotebookRich.plain(x) : (x ? x.pages.map(withoutPadLinks).join('\n\n---\n\n').trim() : '');
   const padEmpty = (x) => !x || (x.format === 2 ? !NotebookRich.plain(x).trim() : !x.pages.some((pg) => withoutPadLinks(pg).trim()));
   function padCtxFor(id) {
     if (R.book && R.id === id) return noteCtx();
-    const m = L.metas[id] || {}, x = padOf(id) || {};
+    const m = L.metas[id] || {}, x = padRecords()[id] || {};
     return { id, title: m.title || x.title || 'Без названия', author: (m.authors || [])[0] || x.author || '', series: m.series || '',
       items: [].concat(((LS.get('quotes', {}) || {})[id] || []).map((it) => Object.assign({ kind: 'quote' }, it)), ((LS.get('notes', {}) || {})[id] || []).map((it) => Object.assign({ kind: 'note' }, it))) };
   }
   const writePadNote = (id) => serial(async () => {
     if (!native || !native.noteRead || ownNotebook(id)) return null;
+    const record = padRecords()[id];
+    if (!record?.pendingDiary) return null;
     const ctx = padCtxFor(id);
-    const p = await ensureBookNote(ctx);
-    if (!p) return null;
-    const md = await readNoteForUpdate(p);
-    if (!noteBelongs(md, ctx.id)) throw new Error('Файл дневника относится к другой книге');
-    const lines = md.split('\n');
-    const r = padRange(lines);
-    const at = r ? r.at : (bookThoughtsRange(lines)?.after ?? sectionStart(lines));
-    if (r) lines.splice(at, r.after - at);
-    const record = padOf(id);
-    const body = record?.format === 2 ? NotebookRich.diary(record) : padText(record);
-    await syncPadImages(body);
-    if (body) lines.splice(at, 0, '', PAD_SEC, '', ...body.split('\n'), '', PAD_END, '');
-    await native.noteWrite(p, tidy(lines));
+    const p = record.deleted ? await bookNotePath(ctx, false) : await ensureBookNote(ctx);
+    if (!p && (!record.deleted || !await quotesDirQuiet())) return null;
+    if (p) {
+      const md = await readNoteForUpdate(p);
+      if (!noteBelongs(md, ctx.id)) throw new Error('Файл дневника относится к другой книге');
+      const lines = md.split('\n');
+      const r = padRange(lines);
+      const at = r ? r.at : (bookThoughtsRange(lines)?.after ?? sectionStart(lines));
+      if (r) lines.splice(at, r.after - at);
+      const body = record.deleted ? '' : record.format === 2 ? NotebookRich.diary(record) : padText(record);
+      await syncPadImages(body);
+      if (padRecords()[id]?.diaryRev !== record.diaryRev) return null;
+      if (body) lines.splice(at, 0, '', PAD_SEC, '', ...body.split('\n'), '', PAD_END, '');
+      if (body || r) await native.noteWrite(p, tidy(lines));
+    }
+    const all = padRecords();
+    if (all[id]?.diaryRev === record.diaryRev) {
+      if (record.deleted) delete all[id];
+      else delete all[id].pendingDiary;
+      LS.set('pads', all);
+    }
     return p;
   });
   // при открытии книги: правки блокнота, сделанные в файле дневника, подтягиваем
   async function syncPadFromDiary() {
     if (!native || !R.book) return;
     const book = R.book, ctx = noteCtx();
+    if (padRecords()[ctx.id]?.pendingDiary) await writePadNote(ctx.id);
+    if (R.book !== book || padRecords()[ctx.id]?.pendingDiary) return;
+    const record = padRecords()[ctx.id];
     const p = await bookNotePath(ctx, false);
     if (!p || R.book !== book) return;
     const md = await native.noteRead(p);
-    if (md == null || R.book !== book) return;
+    const currentRecord = padRecords()[ctx.id];
+    if (md == null || R.book !== book || currentRecord?.pendingDiary ||
+        currentRecord?.diaryRev !== record?.diaryRev || currentRecord?.t !== record?.t) return;
     const lines = md.split('\n'), r = padRange(lines);
     if (!r) return;
     const raw = lines.slice(r.at + 1, r.e).join('\n').trim();
@@ -5462,25 +5628,31 @@
     if (text && text !== padText(padOf(R.id))) savePad(R.id, text.split(/\n\s*---\s*\n/).map((x) => x.replace(/^\n+|\n+$/g, '')), false);
   }
   function savePad(id, pages, toDiary, continuations, format) {
-    const all = pads();
+    const all = padRecords();
+    const pendingDiary = toDiary !== false && !!native?.noteRead && !ownNotebook(id);
     while (pages.length > 1 && !pages[pages.length - 1].trim()) pages.pop();
-    if (padEmpty({ pages, format })) { if (!all[id]) return true; delete all[id]; }
+    if (padEmpty({ pages, format })) {
+      if (!all[id] || all[id].deleted) return true;
+      if (pendingDiary) {
+        const { title, author } = all[id];
+        all[id] = { pages: [''], title, author, deleted: true };
+      } else delete all[id];
+    }
     else {
       const ctx = padCtxFor(id);
       all[id] = { pages: pages.slice(), t: Date.now(), title: ctx.title, author: ctx.author };
       if (format === 2) all[id].format = 2;
       if (continuations?.some(Boolean)) all[id].continuations = continuations.slice(0, pages.length);
     }
+    if (pendingDiary) Object.assign(all[id], { pendingDiary: true, diaryRev: newId('pd') });
     if (!LS.set('pads', all)) return false;
-    if (toDiary !== false) writePadNote(id).catch((e) => console.warn(e));
+    if (pendingDiary && toDiary !== 'defer') writePadNote(id).catch((e) => console.warn(e));
     return true;
   }
 
   function syncPadSettings() {
-    const open = !!R.book && !$('pad').hidden;
-    const settings = $('settings');
-    settings.classList.toggle('pad-aligned', open || S.setTab === 'pad');
     if (!R.book) return;
+    const settings = $('settings');
     const options = padOptions(R.id);
     const appearance = padAppearance(options);
     for (const [key, colors] of [['paper', appearance.papers], ['ink', appearance.inks]]) {
@@ -5596,8 +5768,12 @@
   }
 
   async function copyPadImage(blob) {
-    if (native?.padClipboardWrite) await native.padClipboardWrite({ image: new Uint8Array(await blob.arrayBuffer()) });
-    else await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    if (native?.padClipboardWrite) {
+      const copied = await native.padClipboardWrite({ image: new Uint8Array(await blob.arrayBuffer()) });
+      if (!copied) throw new Error('Буфер обмена недоступен');
+      return;
+    }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
   }
 
   function padBookHref() {
@@ -5618,7 +5794,7 @@
     const api = NotebookRich.editor(hosts, {
       ...options, record: padOf(id), options: padOptions(id), appearance: padAppearance,
       save(pages) {
-        if (!savePad(id, pages, false, null, 2)) { toast('Не удалось сохранить блокнот'); return false; }
+        if (!savePad(id, pages, 'defer', null, 2)) { toast('Не удалось сохранить блокнот'); return false; }
         clearTimeout(timer); unsynced = true; timer = setTimeout(flushDiary, 700); return true;
       },
       setOption(key,value) { const valueSet=persistPadOption(id,key,value);syncPadSettings();return valueSet; },
@@ -6734,34 +6910,6 @@
       leaf.replaceChildren(imprint);
     } catch (error) { console.warn('Не удалось подготовить оттиск обложки', error); }
   }
-  async function sharePadSpread(spread, options) {
-    const name = (options.title.slice(0, 96) + ' — разворот.png').replace(/[<>:"/\\|?*]/g, '');
-    const png = window.PolkaNotebookExport.render(spread, options);
-    if (native?.saveNotebookPng) {
-      const bytes = new Uint8Array(await (await png).arrayBuffer());
-      const copying = native.padClipboardWrite?.({ image: bytes }).catch(() => false);
-      const saved = await native.saveNotebookPng({ name, bytes });
-      const copied = await copying;
-      if (saved || copied) toast(saved && copied ? 'Разворот сохранён и скопирован' : saved ? 'Разворот сохранён' : 'Разворот скопирован в буфер');
-      return;
-    }
-
-    if (navigator.clipboard?.write && window.ClipboardItem) {
-      try {
-        // Chromium checks user activation when requesting clipboard access.
-        const copying = navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-        await Promise.all([png, copying]);
-        toast('Разворот скопирован в буфер');
-        return;
-      } catch { /* Allow saving a PNG when clipboard access is unavailable. */ }
-    }
-    const link = document.createElement('a');
-    link.download = name;
-    link.href = URL.createObjectURL(await png);
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  }
-
   function openPadSpread(box, id, bookTitle, available, settings = {}) {
     const own = ownNotebook(id), standalone = settings.standalone || !!own;
     const back = settings.archived ? '← Архив' : PADV.fullStack ? '← К стопке' : '← Все блокноты';
@@ -6837,9 +6985,11 @@
     share.onclick = async () => {
       share.disabled = true;
       try {
-        await sharePadSpread(spread, {
+        const blob = await window.PolkaNotebookExport.render(spread, {
           title: bookTitle, standalone, coverReady: coverLeaf && !coverLeaf.hidden ? coverReady : null,
         });
+        const name = (bookTitle.slice(0, 96) + ' — разворот.png').replace(/[<>:"/\\|?*]/g, '');
+        if (share.isConnected) showSharePreview(blob, { title: 'Разворот блокнота', name, savePng: native?.saveNotebookPng, trigger: share });
       } catch (error) {
         console.warn('Не удалось экспортировать разворот', error);
         toast('Не удалось экспортировать разворот');
@@ -7046,7 +7196,7 @@
     if (event.button === 0 && !event.target.closest('#pad-stack-pop, #pad-list-menu, [data-pad-stack]')) closePadStack();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || $('pad-delete-dialog').open) return;
+    if (event.key !== 'Escape' || sharePreview.open || $('pad-delete-dialog').open) return;
     if (!$('pad-list-menu').hidden) { event.stopImmediatePropagation(); $('pad-list-menu').hidden = true; }
     else if (!$('pad-stack-pop').hidden) { event.stopImmediatePropagation(); const stack = PADV.stack; closePadStack(); stack?.focus(); }
     else if (reader.hidden && NB.view === 'pads' && PADV.fullStack && !PADV.open) { event.stopImmediatePropagation(); exitExpandedStack(); }

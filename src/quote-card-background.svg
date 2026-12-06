@@ -22,13 +22,15 @@
     <path id="sheet" d="M48 44H1036V785C1036 842 1036 874 1002 916C890 1044 751 1207 634 1302Q614 1318 595 1318H48Z"/>
     <path id="chevron" d="M130.5 156.5L136 160.3 120.3 180.2 135.4 200.1 130.4 203.8 110.7 183.2Q108.4 180.5 110.7 177.6Z"/>
   </defs>
-  <rect width="1080" height="1350" fill="#f6efe4"/>
+  <rect id="share-mat" width="1080" height="1350" fill="#f6efe4"/>
   <path d="M590 1317L914 818Q1022 779 1033 817Q1061 1042 1055 1319Q824 1351 590 1317Z" fill="url(#underFold)" filter="url(#shadow)"/>
-  <use href="#sheet" transform="translate(4 13)" fill="#493921" opacity=".24" filter="url(#shadow)"/>
-  <use href="#sheet" transform="translate(0 2)" fill="#544632" opacity=".17" filter="url(#edge)"/>
-  <use href="#sheet" fill="#f3e8d6"/>
+  <g id="share-sheet">
+    <use href="#sheet" transform="translate(4 13)" fill="#493921" opacity=".24" filter="url(#shadow)"/>
+    <use href="#sheet" transform="translate(0 2)" fill="#544632" opacity=".17" filter="url(#edge)"/>
+    <use href="#sheet" fill="#f3e8d6"/>
+  </g>
   <path d="M596 1318C659 1304 666 1182 652 1008Q651 998 663 996C790 984 939 966 993 919Q1028 889 1034 849Q1030 890 1002 916C891 1045 751 1207 634 1302Q615 1318 596 1318Z" fill="url(#fold)"/>
-  <g fill="#ee6039">
+  <g id="quote-marks" fill="#bf4e2c">
     <use href="#chevron"/><use href="#chevron" transform="translate(20 0)"/>
     <g transform="translate(1085.4 858) rotate(180)"><use href="#chevron"/><use href="#chevron" transform="translate(20 0)"/></g>
   </g>
