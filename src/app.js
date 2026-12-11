@@ -315,17 +315,16 @@
   ];
   const hash = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
 
-  function coverHtml(meta, name, stk) {
-    stk = stk || '';
+  function coverHtml(meta, name, marks = '') {
     if (meta && meta.cover) {
       // обложка в своих настоящих пропорциях: узкая — ниже и уже, широкая — ниже; стоит «на полке» по нижнему краю
       const r = meta.ratio ? Math.max(0.45, Math.min(1, meta.ratio)) : 2 / 3;
-      return '<div class="cover cover-img"><span class="ci" data-mid="' + esc(meta.id || '') + '" data-fit="' + (r < 2 / 3 ? 'tall' : 'wide') + '" style="aspect-ratio:' + r.toFixed(3) + '">' + stk + '<img src="' + meta.cover + '" alt="" loading="lazy" decoding="async"></span></div>';
+      return '<div class="cover cover-img"><span class="ci" data-mid="' + esc(meta.id || '') + '" data-fit="' + (r < 2 / 3 ? 'tall' : 'wide') + '" style="aspect-ratio:' + r.toFixed(3) + '">' + marks + '<img src="' + meta.cover + '" alt="" loading="lazy" decoding="async"></span></div>';
     }
     const title = (meta && meta.title) || name.replace(BOOK_RE, '');
     const author = meta && meta.authors && meta.authors[0] || '';
     const [a, b] = PALETTE[hash(title) % PALETTE.length];
-    return '<div class="cover' + (stk ? ' has-stk' : '') + '">' + stk + '<div class="gen-cover" style="background:linear-gradient(155deg,' + a + ',' + b + ')">' +
+    return '<div class="cover' + (marks ? ' has-stk' : '') + '">' + marks + '<div class="gen-cover" style="background:linear-gradient(155deg,' + a + ',' + b + ')">' +
       '<div class="gc-author">' + esc(author) + '</div><div class="gc-title">' + esc(title) + '</div><div class="gc-rule"></div></div></div>';
   }
 
@@ -501,7 +500,7 @@
     };
   }
 
-  function renderLibrary() {
+  function renderLibrary(refreshRemember = false) {
     syncLibTabs();
     if (NB.view === 'notebook') { showOnly('notebook'); renderNotebook(); return; }
     if (NB.view === 'pads') { showOnly('pads'); renderPads(); return; }
@@ -513,7 +512,7 @@
       return;
     }
     showOnly('shelves');
-    renderRemember();
+    renderRemember(refreshRemember);
     renderShelves();
   }
 
@@ -605,12 +604,11 @@
   }
 
   // корешки полки: цвета обложек, высота и толщина чуть разные у каждой книги
-  function spinesHtml(list, total) {
-    const max = 14, shown = list.slice(0, max);
-    return '<span class="spines">' + shown.map((b) => {
+  function spinesHtml(list) {
+    return '<span class="spines" aria-hidden="true">' + list.slice(0, 14).map((b) => {
       const h = hash(b.e.id), color = b.m.color || genColor(b.title);
       return '<i style="width:' + (9 + (h % 4) * 2) + 'px;height:' + (44 + ((h >> 3) % 4) * 4) + 'px;background:' + color + '"></i>';
-    }).join('') + (total > shown.length ? '<em>+' + (total - shown.length) + '</em>' : '') + '</span>';
+    }).join('') + '</span>';
   }
 
 
@@ -666,7 +664,7 @@
       const tags = (it.tags || []).slice(0, 2).map((t) => '<span style="background:' + tagColor(t) + '">#' + esc(t) + '</span>').join('');
       return '<button class="st-item" data-stkopen="' + esc(id) + '" data-item="' + esc(it.id) + '"><span class="st-q">' + (it.text ? '«' : '') + esc(text.slice(0, 220)) + (text.length > 220 ? '…' : '') + (it.text ? '»' : '') + '</span>' +
         '<span class="st-m">' + tags + esc((it.chapter ? chapLabel(it.chapter) + ' · ' : '') + Math.round(it.pct * 100) + '% книги') + '</span></button>';
-    }).join('') + (g.length > 3 ? '<div class="st-more">и ещё ' + (g.length - 3) + '</div>' : '') + '<div class="st-go">Открыть на этом месте →</div>';
+    }).join('') + (g.length > 3 ? '<div class="st-more">и ещё ' + (g.length - 3) + '</div>' : '');
     tip.hidden = false;
     const r = el.getBoundingClientRect(), tr = tip.getBoundingClientRect();
     let x = r.right + 10, side = 'r';
@@ -684,6 +682,35 @@
     const it = [].concat((LS.get('quotes', {}) || {})[id] || [], (LS.get('notes', {}) || {})[id] || []).find((x) => x.id === itemId);
     hideStkTip(true);
     if (it) openLibraryItem(id, it);
+  }
+
+  function coverBookmark(id) {
+    const count = bookmarksFor(id).length;
+    if (!count) return '';
+    const label = 'Закладки: ' + count;
+    return '<button type="button" class="cover-bookmark" data-cover-bookmark="' + esc(id) + '" aria-label="' + label + '" title="' + label + '"' +
+      ' aria-controls="ctx-menu" aria-expanded="false"></button>';
+  }
+  function openShelfBookmark(id, mark) {
+    const entry = L.entries.find((book) => book.id === id);
+    if (entry && mark) openEntry(entry, { ch: mark.ch, off: mark.off, libraryReturn: { scrollTop: $('lib-main').scrollTop } });
+  }
+  function clickCoverBookmark(trigger) {
+    const id = trigger.dataset.coverBookmark, list = bookmarksFor(id);
+    if (trigger === bookmarkMenuTrigger) { closeCtx(); return; }
+    if (!list.length) { closeCtx(); return; }
+    const { left, bottom } = trigger.getBoundingClientRect();
+    const items = list.map((mark, i) =>
+      '<button type="button" data-act="open-bookmark" data-book="' + esc(id) + '" data-index="' + i + '">' +
+      '<span>' + esc(mark.text || mark.chapter || 'Страница ' + (i + 1)) + '</span>' +
+      '<small>' + esc([mark.chapter, Number.isFinite(mark.pct) ? Math.round(mark.pct * 100) + '%' : ''].filter(Boolean).join(' · ')) + '</small></button>');
+    openCtx('<div class="cx-bookmarks" role="group" aria-label="Закладки"><div class="cx-label" aria-hidden="true">Закладки</div>' + items.join('') + '</div>', left, bottom + 4);
+    bookmarkMenuTrigger = trigger;
+    trigger.setAttribute('aria-expanded', 'true');
+    $('ctx-menu').querySelector('button').focus({ preventScroll: true });
+  }
+  function shelfOpenButton(title) {
+    return '<button type="button" class="shelf-open" aria-label="' + esc(title) + '"></button>';
   }
 
   // большая карточка книги, которую читаете (1–2 книги в «Читаю сейчас», вид «с описанием»).
@@ -709,7 +736,7 @@
       ? '<div class="hb-pad">' + notebookCover(true) + '<button type="button" class="hb-pad-action" data-open-pad="' + esc(b.e.id) + '" aria-label="Открыть блокнот">Открыть</button></div>'
       : '<div class="hb-pad hb-pad-empty"><span class="hb-pad-cover">Нет блокнота</span></div>';
     return '<div class="hb' + (size === 1 ? ' big' : '') + '" data-id="' + esc(b.e.id) + '">' +
-      '<div class="hb-book"><div class="hb-cover">' + coverHtml(b.m, b.e.name, stickers(b.e.id)) + '</div>' +
+      '<div class="hb-book"><div class="hb-cover">' + coverHtml(b.m, b.e.name, stickers(b.e.id) + coverBookmark(b.e.id)) + '</div>' +
       '<button type="button" class="hb-go" title="Продолжить чтение"><i style="width:' + Math.max(pct, 2) + '%"></i><b>Продолжить</b><em>' + pct + '%</em></button></div>' +
       '<div class="hb-t">' + esc(b.title) + '</div>' +
       '<div class="hb-a">' + (b.author ? '<span>Автор</span> ' + esc(b.author) : '') + '</div>' +
@@ -736,6 +763,7 @@
   }
 
   function renderShelves() {
+    if (bookmarkMenuTrigger) closeCtx();
     const prog = progress();
     const q = L.query.trim().toLowerCase().replace(/ё/g, 'е');
     const archived = archivedItems('book');
@@ -771,7 +799,7 @@
       const list = sorted(shelfBooks(id), id);
       if (SH.edit === id) return '<div class="sh-tab editing"><input class="sh-input" id="sh-input" data-shelf="' + esc(id) + '" value="' + esc(name) + '" maxlength="40" spellcheck="false"></div>';
       return '<button class="sh-tab' + (!q && SH.tab === id ? ' on' : '') + '" data-shelf="' + esc(id) + '" aria-pressed="' + String(!q && SH.tab === id) + '"' + (custom ? ' data-custom="1"' : '') + '>' +
-        '<span class="st-name">' + esc(name) + '</span><small>' + list.length + '</small>' + spinesHtml(list, list.length) + '</button>';
+        '<span class="st-name">' + esc(name) + '</span><small>' + list.length + '</small>' + spinesHtml(list) + '</button>';
     };
     let col = '';
     for (const [id, name] of AUTO_SHELVES) if (id === 'later' || by[id].length) col += side(id, name);
@@ -816,20 +844,23 @@
       if (st === 'reading') metaLine = '<div class="progress"><i style="width:' + (p.pct * 100).toFixed(1) + '%"></i></div><span>' + Math.round(p.pct * 100) + '%</span>';
       else if (rating) metaLine = '<span class="book-stars-static" role="img" aria-label="Оценка ' + rating + ' из 5">' + '★'.repeat(rating) + '☆'.repeat(5 - rating) + '</span>';
       else if (st === 'done' && (q || !by[SH.tab])) metaLine = '<span class="done">Прочитано</span>';
+      const bookmark = coverBookmark(b.e.id);
       if (mode === 'list') {
         const bl = bookBlurb(b, p);
         const text = bl ? '<div class="br-text' + (bl.serif ? ' br-snip' : '') + '"><span class="br-label">' + bl.kind + ' · </span>' + esc(bl.text) + '</div>' : '';
         const hasPad = !padEmpty(notebookRecords[b.e.id]);
-        const row = '<button class="book-row" data-id="' + esc(b.e.id) + '" data-book-name="' + esc(b.e.name) + '"><div class="br-cover">' + (hasPad ? notebookCover() : '') + coverHtml(b.m, b.e.name, stickers(b.e.id)) + more + '</div><div class="br-info">' +
+        const row = '<div class="book-row" data-id="' + esc(b.e.id) + '" data-book-name="' + esc(b.e.name) + '">' +
+          shelfOpenButton(b.title) + '<div class="br-cover">' + (hasPad ? notebookCover() : '') + coverHtml(b.m, b.e.name, stickers(b.e.id) + bookmark) + more + '</div><div class="br-info">' +
           '<div class="br-title">' + esc(b.title) + '</div><div class="br-author">' + esc(b.author || ' ') + '</div>' +
-          (metaLine ? '<div class="bc-meta">' + metaLine + '</div>' : '') + text + '</div></button>';
+          (metaLine ? '<div class="bc-meta">' + metaLine + '</div>' : '') + text + '</div></div>';
         if (!hasPad) return row;
         return '<div class="br-with-pad">' + row + '<button type="button" class="br-pad-action" data-open-pad="' + esc(b.e.id) + '" aria-label="Открыть блокнот к книге «' + esc(b.title) + '»">Блокнот <span aria-hidden="true">›</span></button></div>';
       }
-      const cover = coverHtml(b.m, b.e.name);
-      return '<button class="book-card" data-id="' + esc(b.e.id) + '" data-book-name="' + esc(b.e.name) + '" title="' + esc(b.title + (b.author ? ' — ' + b.author : '')) + '">' + cover + more +
+      const cover = coverHtml(b.m, b.e.name, bookmark);
+      return '<div class="book-card" data-id="' + esc(b.e.id) + '" data-book-name="' + esc(b.e.name) + '" title="' + esc(b.title + (b.author ? ' — ' + b.author : '')) + '">' +
+        shelfOpenButton(b.title) + cover + more +
         '<div class="bc-title">' + esc(b.title) + '</div><div class="bc-author">' + esc(b.author || ' ') + '</div>' +
-        '<div class="bc-meta">' + metaLine + '</div></button>';
+        '<div class="bc-meta">' + metaLine + '</div></div>';
     }).join('');
     if (heroMode) {
       alignHeroNotebooks(grid);
@@ -845,8 +876,15 @@
   }
 
   // меню книги и меню полки
-  function closeCtx() { $('ctx-menu').hidden = true; $('ctx-menu').innerHTML = ''; }
+  let bookmarkMenuTrigger = null;
+  function closeCtx() {
+    bookmarkMenuTrigger?.setAttribute('aria-expanded', 'false');
+    bookmarkMenuTrigger = null;
+    $('ctx-menu').hidden = true;
+    $('ctx-menu').innerHTML = '';
+  }
   function openCtx(html, x, y) {
+    closeCtx();
     const m = $('ctx-menu');
     m.innerHTML = html; m.hidden = false;
     const r = m.getBoundingClientRect();
@@ -883,6 +921,12 @@
   }
   function shelfAct(el) {
     const act = el.dataset.act, list = shelves();
+    if (act === 'open-bookmark') {
+      const id = el.dataset.book, mark = bookmarksFor(id)[Number(el.dataset.index)];
+      closeCtx();
+      openShelfBookmark(id, mark);
+      return;
+    }
     if (act === 'archive') { archiveItem('book', el.dataset.book); return; }
     if (act === 'restore-archive') { restoreArchivedItem(el.dataset.archiveKind, el.dataset.archiveId); return; }
     if (act === 'delete-pad') { confirmPadDeletion(el.dataset.archiveId); return; }
@@ -924,7 +968,7 @@
     book: null, entry: null, id: null,
     ch: 0, page: 0, pages: 1, off: 0,
     geo: null, nodes: null, domLen: 1, rendering: false, renderToken: 0,
-    history: [], previewReturn: null, filePreview: false,
+    history: [], previewReturn: null, filePreview: false, notebookSelection: null, padCaret: null,
   };
   const flow = $('flow'), viewport = $('viewport'), stage = $('stage'), reader = $('reader');
 
@@ -1022,6 +1066,8 @@
     syncReadingPower();
     flow.innerHTML = '';
     R.previewReturn = null;
+    R.notebookSelection = null;
+    R.padCaret = null;
     dropBackPill();
     if ($('pins')) $('pins').innerHTML = '';
     if (CSS.highlights) CSS.highlights.clear();
@@ -1029,7 +1075,7 @@
       reader.hidden = true; $('library').hidden = false;
       document.title = 'Полка';
       closePanels();
-      renderLibrary();
+      renderLibrary(true);
       if (libraryScroll != null) $('lib-main').scrollTop = libraryScroll;
       quietRescan(60000);
     }
@@ -1481,6 +1527,7 @@
     savePos();
     updateBookmarkFlag();
     if (window.__paintQuotes) window.__paintQuotes();
+    if (R.notebookSelection) paintNotebookSelection();
     if (fxOn()) fxPick();
     flipPrepare();
     autoSchedule();
@@ -2287,6 +2334,8 @@
   async function previewInBook(ch, off) {
     if (ch < 0 || ch >= R.book.chapters.length) return;
     startLinkedPreview({ ch: R.ch, off: R.off });
+    R.notebookSelection = null;
+    paintNotebookSelection();
     dropBackPill();
     closePanels();
     if (R.endShown) hideBookEnd(true);
@@ -2308,6 +2357,8 @@
           if (!await goTo(h.ch, { off: h.off, keepOff: true })) return;
           if (h === R.previewReturn) {
             R.previewReturn = null;
+            R.notebookSelection = null;
+            paintNotebookSelection();
             savePos();
           }
           if (!R.history.length && !R.previewReturn) pill.remove();
@@ -2364,7 +2415,8 @@
   }
 
   // ---------- закладки ----------
-  const bookmarks = () => (LS.get('bookmarks', {})[R.id] || []);
+  const bookmarksFor = (id) => LS.get('bookmarks', {})[id] || [];
+  const bookmarks = () => bookmarksFor(R.id);
   function setBookmarks(list) {
     const all = LS.get('bookmarks', {}); all[R.id] = list; LS.set('bookmarks', all);
     const t = LS.get('bookmarksT', {}); t[R.id] = Date.now(); LS.set('bookmarksT', t);
@@ -2881,6 +2933,8 @@
   }, 120);
   $('set-sort').onchange = (ev) => { S.sort = ev.target.value; saveSettings(); SH.page = 0; renderLibrary(); };
   $('lib-main').onclick = (ev) => {
+    const bookmark = ev.target.closest('[data-cover-bookmark]');
+    if (bookmark) { clickCoverBookmark(bookmark); return; }
     const stkEl = ev.target.closest('[data-stk]');
     if (stkEl) { ev.stopPropagation(); const g = (STK[stkEl.dataset.stk] || [])[+stkEl.dataset.g]; if (g) openSticker(stkEl.dataset.stk, g[0].id); return; }
     if (libClick(ev)) return;
@@ -2892,7 +2946,15 @@
     const vb = ev.target.closest('[data-shview]');
     if (vb) { setShelfView($('sh-view').dataset.key || SH.tab, vb.dataset.shview); return; }
     const tab = ev.target.closest('button.sh-tab');
-    if (tab) { SH.tab = tab.dataset.shelf; SH.page = 0; SH.edit = null; renderShelves(); return; }
+    if (tab) {
+      const changedShelf = SH.tab !== tab.dataset.shelf;
+      SH.tab = tab.dataset.shelf;
+      SH.page = 0;
+      SH.edit = null;
+      if (changedShelf) renderRemember(true);
+      renderShelves();
+      return;
+    }
     const notebook = ev.target.closest('[data-open-pad]');
     if (notebook) {
       NB.view = 'pads';
@@ -2916,18 +2978,28 @@
   });
   $('lib-main').addEventListener('mouseover', (ev) => { const t = ev.target.closest('[data-stk]'); if (t) showStkTip(t); });
   $('lib-main').addEventListener('mouseout', (ev) => { if (ev.target.closest('[data-stk]')) hideStkTip(); });
-  $('lib-main').addEventListener('scroll', () => hideStkTip(true));
+  $('lib-main').addEventListener('scroll', () => {
+    hideStkTip(true);
+    if (bookmarkMenuTrigger) closeCtx();
+  });
   $('stk-tip').addEventListener('mouseenter', () => clearTimeout(stkHide));
   $('stk-tip').addEventListener('mouseleave', () => hideStkTip());
-  $('stk-tip').onclick = (ev) => { const b = ev.target.closest('[data-stkopen]') || $('stk-tip').querySelector('[data-stkopen]'); if (b) openSticker(b.dataset.stkopen, b.dataset.item); };
+  $('stk-tip').onclick = (ev) => { const b = ev.target.closest('[data-stkopen]'); if (b) openSticker(b.dataset.stkopen, b.dataset.item); };
   $('ctx-menu').onclick = (ev) => { const b = ev.target.closest('[data-act]'); if (b) shelfAct(b); };
   $('ctx-menu').addEventListener('keydown', (ev) => {
+    if (bookmarkMenuTrigger && ev.key === 'Escape') {
+      ev.stopPropagation();
+      const trigger = bookmarkMenuTrigger;
+      closeCtx();
+      trigger.focus({ preventScroll: true });
+      return;
+    }
     if (ev.target.id !== 'cx-new') return;
     ev.stopPropagation();
     if (ev.key === 'Enter') { newShelf(ev.target.value, ev.target.dataset.book); closeCtx(); renderLibrary(); }
     else if (ev.key === 'Escape') closeCtx();
   });
-  document.addEventListener('mousedown', (ev) => { if (!$('ctx-menu').hidden && !ev.target.closest('#ctx-menu') && !ev.target.closest('[data-more]')) closeCtx(); });
+  document.addEventListener('mousedown', (ev) => { if (!$('ctx-menu').hidden && !ev.target.closest('#ctx-menu, [data-more], [data-cover-bookmark]')) closeCtx(); });
   $('sh-tabs').addEventListener('keydown', (ev) => {
     if (ev.target.id !== 'sh-input') return;
     ev.stopPropagation();
@@ -3146,7 +3218,7 @@
 
   // клавиатура
   document.addEventListener('keydown', (ev) => {
-    if (sharePreview.open || document.querySelector('.reader-choice[open]')) return;
+    if (sharePreview.open || rememberDialog.open || document.querySelector('.reader-choice[open]')) return;
     if (ev.key === 'F1') { ev.preventDefault(); toggleHelp(); return; }
     if (!$('help').hidden) { if (ev.key === 'Escape') { ev.preventDefault(); toggleHelp(false); } return; }
     if (!zoomEl.hidden) {
@@ -3308,8 +3380,15 @@
     if (!currentSelection()) return;
     showSelBar();
   });
-  flow.addEventListener('pointerdown', (event) => { if (event.button === 0) hideSelBar(); });
-  document.addEventListener('selectionchange', () => { const s = window.getSelection(); if (!s || s.isCollapsed) hideSelBar(); });
+  flow.addEventListener('pointerdown', (event) => {
+    PADE?.rememberCaret?.();
+    if (event.button === 0) hideSelBar();
+  });
+  document.addEventListener('selectionchange', (event) => {
+    PADE?.rememberCaret?.(event);
+    const s = window.getSelection();
+    if (!s || s.isCollapsed) hideSelBar();
+  });
   viewport.addEventListener('scroll', hideSelBar);
   window.addEventListener('resize', () => { if (!selBar.hidden) showSelBar(); positionQuotePop(); });
   selBar.addEventListener('mousedown', (ev) => ev.preventDefault()); // не сбрасывать выделение
@@ -3336,6 +3415,10 @@
       return;
     }
     hideSelBar();
+    if (b.dataset.act === 'pad-link') {
+      showNotebookLinkName(s);
+      return;
+    }
     const rects = visibleRects(s.range);
     if (b.dataset.act === 'translate') showTranslation(s.text, rects, R.book);
     else if (b.dataset.act === 'meaning') showMeaning(s.text, rects, R.book);
@@ -4979,6 +5062,16 @@
       setTimeout(() => d.remove(), 2600);
     }
   }
+  function paintNotebookSelection() {
+    if (!window.Highlight || !CSS.highlights) return;
+    const mark = R.notebookSelection;
+    if (mark && mark.ch === R.ch && R.nodes && mark.off < R.domLen) {
+      const range = rangeAt(mark.off, Math.min(mark.len, R.domLen - mark.off));
+      const highlight = new Highlight(range);
+      highlight.priority = 1;
+      CSS.highlights.set('notebook-selection', highlight);
+    } else CSS.highlights.delete('notebook-selection');
+  }
   function openLibraryItem(id, it) {
     return openLink(polkaLinkFor(id, it), { scrollTop: $('lib-main').scrollTop });
   }
@@ -5014,7 +5107,7 @@
     let id;
     try { id = decodeURIComponent(m[1]); } catch (err) { toast('Ссылка повреждена'); return; }
     const num = (k) => { const x = String(url).match(new RegExp('[?&]' + k + '=(\\d+)')); return x ? +x[1] : null; };
-    const ch = num('ch'), off = num('off');
+    const ch = num('ch'), off = num('off'), len = num('len');
     for (let i = 0; i < 100 && (L.scanning || !L.entries.length); i++) await sleep(100);
     const e = L.entries.find((x) => bookKeyMatches(id, x.id));
     if (!e) { toast('Книга из ссылки не найдена в папке'); return; }
@@ -5025,13 +5118,18 @@
     else await openEntry(e, ch != null ? { ch, off: off || 0, libraryReturn } : null);
     if (!R.book || R.id !== e.id) return;
     if (ch != null && ch >= R.book.chapters.length) { toast(wasOpen ? 'Место из ссылки не найдено в книге' : 'Место из ссылки не найдено — книга открыта там, где вы остановились', 4000); return; }
+    if (num('selection') === 1 && off != null && len > 0 && R.ch === ch && R.off === off && R.previewReturn && !reader.hidden && window.Highlight && CSS.highlights) {
+      R.notebookSelection = { ch, off, len };
+      paintNotebookSelection();
+      return;
+    }
     if (ch != null) {
       await sleep(250);
       if (R.id !== e.id || R.ch !== ch || !R.previewReturn || reader.hidden) return;
       const target = off || 0;
       if (window.Highlight && CSS.highlights &&
           allItems().some((it) => it.ch === ch && it.off <= target && target < it.off + it.len)) return;
-      flashAt(target, num('len') || 40);
+      flashAt(target, len || 40);
     }
   }
 
@@ -5348,11 +5446,33 @@
     if (NB.view === 'pads') { PADV.open = null; PADV.fullStack = null; }
     if (NB.view === 'archive') ARCH.open = null;
     $('lib-main').scrollTop = 0;
-    renderLibrary();
+    renderLibrary(NB.view === 'books');
   };
 
-  // «Вспомнить»: подборка старых цитат или мыслей на день
-  const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+  // «Вспомнить»: случайная подборка при входе в библиотеку и при смене полки
+  let refreshRememberOnShow = true;
+  const rememberDialog = $('remember-dialog');
+  $('remember-close').onclick = () => rememberDialog.close();
+  function openRememberItem(it) {
+    const { author, title } = bookLabel(it.book);
+    const quote = $('remember-quote'), thought = $('remember-thought');
+    const body = it.kind === 'note' ? it.body : it.note || it.body;
+    $('remember-title').textContent = it.text ? 'Цитата' : 'Заметка';
+    quote.textContent = it.text ? '«' + it.text + '»' : '';
+    quote.hidden = !it.text;
+    thought.innerHTML = body ? wikiHtml(body) : '';
+    thought.hidden = !body;
+    $('remember-author').textContent = author;
+    $('remember-author').hidden = !author;
+    $('remember-book').textContent = title;
+    $('remember-tags').innerHTML = (it.tags || []).map((t) => tagChip(t)).join('');
+    $('remember-open-book').onclick = () => {
+      rememberDialog.close();
+      return openLibraryItem(it.book, it);
+    };
+    rememberDialog.showModal();
+    $('remember-content').scrollTop = 0;
+  }
   const remKey = (it) => it.book + '#' + it.id;
   function rememberPool() {
     const now = Date.now();
@@ -5360,12 +5480,10 @@
   }
   function pickRemember(pool, force) {
     const st = LS.get('remember', {});
-    const day = todayKey(), count = Math.min(2, pool.length);
+    const count = Math.min(2, pool.length);
     const previous = Array.isArray(st.keys) ? st.keys.slice(0, count) : [st.key];
     const seen = Array.isArray(st.seen) ? st.seen : [];
-    const selected = !force && st.day === day
-      ? previous.map((key) => pool.find((it) => remKey(it) === key)).filter(Boolean)
-      : [];
+    const selected = force ? [] : previous.map((key) => pool.find((it) => remKey(it) === key)).filter(Boolean);
     if (selected.length === count) return selected;
     while (selected.length < count) {
       const available = pool.filter((it) => !selected.some((other) => remKey(other) === remKey(it)));
@@ -5377,25 +5495,32 @@
       selected.push(choices[Math.floor(Math.random() * choices.length)]);
     }
     const keys = selected.map(remKey);
-    LS.set('remember', { day, keys, seen: [...new Set(keys.concat(seen))].slice(0, 60) });
+    LS.set('remember', { keys, seen: [...new Set(keys.concat(seen))].slice(0, 60) });
     return selected;
   }
   function renderRemember(force) {
+    if (force) refreshRememberOnShow = true;
     const box = $('remember');
     const pool = S.remember !== false && NB.view === 'books' && !L.query.trim() && L.entries.length ? rememberPool() : [];
     if (!pool.length) { box.hidden = true; return; }
-    const items = pickRemember(pool, force);
+    const items = pickRemember(pool, refreshRememberOnShow);
+    refreshRememberOnShow = false;
     box.classList.toggle('rm-single', items.length < 2);
     box.innerHTML = '<div class="rm-head"><div class="rm-kicker">Из прочитанного</div><div class="rm-actions">' +
       (pool.length > 1 ? '<button data-rm="more"' + (pool.length === 2 ? ' class="rm-more-narrow"' : '') + '>Ещё</button>' : '') +
       '<button data-rm="off">Больше не показывать</button></div></div>' +
-      '<div class="rm-cards">' + items.map((it) => {
-        const b = bookLabel(it.book), body = it.kind === 'note' ? it.body : it.note;
-        return '<article class="rm-card">' +
-          (it.text ? '<div class="rm-quote">' + esc('«' + shorten(it.text, 420) + '»') + '</div>' : '') +
-          (body ? '<div class="rm-thought">' + wikiHtml(shorten(body, 300)) + '</div>' : '') +
-          '<div class="rm-src">' + (b.author ? '<b>' + esc(b.author) + '</b> · ' : '') + esc(b.title) + ' · сохранено ' + uiDate(it.t) + '</div></article>';
+      '<div class="rm-cards">' + items.map((it, i) => {
+        const preview = 'remember-preview-' + i;
+        return '<button type="button" class="rm-card" data-remember-item="' + i + '" aria-labelledby="' + preview + '-details" aria-describedby="' + preview + '" aria-haspopup="dialog" aria-controls="remember-dialog">' +
+          (it.text
+            ? '<span id="' + preview + '" class="rm-quote">' + esc('«' + shorten(it.text, 420) + '»') + '</span>'
+            : '<span id="' + preview + '" class="rm-thought">' + wikiHtml(shorten(it.body, 300)) + '</span>') +
+          '<span id="' + preview + '-details" class="rm-details">Подробнее</span></button>';
       }).join('') + '</div>';
+    box.onclick = (ev) => {
+      const card = ev.target.closest('[data-remember-item]');
+      if (card) openRememberItem(items[Number(card.dataset.rememberItem)]);
+    };
     if (force) { box.classList.remove('rm-in'); void box.offsetWidth; box.classList.add('rm-in'); }
     box.hidden = false;
   }
@@ -5776,8 +5901,37 @@
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
   }
 
-  function padBookHref() {
-    return 'polka://open?book=' + encodeURIComponent(R.id) + '&ch=' + R.ch + '&off=' + currentOffset();
+  const notebookLinkDialog = $('notebook-link-dialog');
+  const notebookLinkForm = $('notebook-link-form');
+  const notebookLinkName = $('notebook-link-name');
+  $('notebook-link-cancel').onclick = () => notebookLinkDialog.close();
+  notebookLinkName.oninput = () => notebookLinkName.setCustomValidity('');
+  notebookLinkDialog.onclose = () => {
+    if (!notebookLinkDialog.open) notebookLinkForm.onsubmit = null;
+  };
+  function showNotebookLinkName(selection) {
+    if (!R.book || R.filePreview) return;
+    const book = R.book;
+    const editor = PADE;
+    const anchor = editor?.linkAnchor();
+    const href = 'polka://open?book=' + encodeURIComponent(R.id) +
+      '&ch=' + R.ch + '&off=' + selection.off + '&len=' + selection.len + '&selection=1';
+    notebookLinkForm.reset();
+    notebookLinkName.setCustomValidity('');
+    notebookLinkForm.onsubmit = async (event) => {
+      event.preventDefault();
+      const label = notebookLinkName.value.trim();
+      if (!label) {
+        notebookLinkName.setCustomValidity('Введите название ссылки');
+        notebookLinkName.reportValidity();
+        return;
+      }
+      notebookLinkDialog.close();
+      if (R.book !== book) return;
+      if (!PADE) await openPad(R.padCaret);
+      if (R.book === book && PADE) PADE.insertLink(label, href, PADE === editor ? anchor : undefined);
+    };
+    notebookLinkDialog.showModal();
   }
 
   function richNotebook(hosts, id, options = {}) {
@@ -5821,7 +5975,6 @@
         if (href.startsWith('polka://')) return openLink(href,sidebar ? undefined : {scrollTop:$('lib-main').scrollTop});
         if (/^https?:\/\//i.test(href)) openUrl(href);
       },
-      bookLink: sidebar && R.book && R.id === id ? padBookHref : null,
     });
     const persist=api.save;api.save=()=>{persist();flushDiary();};
     const dispose=api.dispose;api.dispose=()=>{dispose();flushDiary();};
@@ -6503,12 +6656,45 @@
         const anchor=E.previewAnchor(page), caret=anchor.caret+cursorOffset(field);
         return {block:anchor.block,caret,end:caret+field.selectionEnd-field.selectionStart};
       };
-      const change = (anchor, cmd, value) => {
-        if(PADE!==E)return;
+      const promote = (anchor) => {
         E.save();
-        const editor=richNotebook([host],id,{onEscape:()=>closePad()});
-        PADE=editor;editor.restorePreviewAnchor(anchor);
-        editor.command(cmd,value,{block:anchor.block,start:anchor.caret,end:anchor.end});
+        const editor = richNotebook([host], id, { onEscape: closePad });
+        PADE = editor;
+        editor.restorePreviewAnchor(anchor);
+        return editor;
+      };
+      const change = (anchor, cmd, value) => {
+        if (PADE !== E) return;
+        promote(anchor).command(cmd, value, { block: anchor.block, start: anchor.caret, end: anchor.end });
+      };
+      let caretBeforeBook = null;
+      const currentCaret = () => {
+        if (E.ta?.isConnected) {
+          const { block, caret } = capture(E.ta);
+          return { block, caret };
+        }
+        const anchor = E.previewAnchor(E.cur);
+        return { block: anchor.block, caret: anchor.caret + E.pages[E.cur].length };
+      };
+      E.rememberCaret = (event) => {
+        if (!event && E.ta === document.activeElement) caretBeforeBook = currentCaret();
+      };
+      E.linkAnchor = () => E.ta === document.activeElement && !currentSelection() ? currentCaret() : caretBeforeBook || currentCaret();
+      E.insertLink = (label, href, anchor = currentCaret()) => {
+        if (PADE !== E) return;
+        commit();
+        const { block, caret } = anchor;
+        // В старом блокноте картинка занимает строку Markdown, в форматированном — один символ.
+        let start = 0;
+        for (let index = 0; index < block; index++) {
+          do { start++; } while (continuations[start]);
+        }
+        let end = start + 1;
+        while (continuations[end]) end++;
+        const prefix = E.pages.slice(start, end).join('').slice(0, caret);
+        const runs = NotebookRich.decode({ pages: [prefix] })[0];
+        const at = runs.reduce((length, run) => length + run.text.length, 0);
+        promote({ block, caret: at }).insertLink(label, href);
       };
       const signal=notebookListeners.get(host)?.signal;
       host.addEventListener('keydown',ev=>{
@@ -6521,7 +6707,7 @@
         if(!field||PADE!==E)return;
         ev.preventDefault();
         const anchor = capture(field);
-        NotebookRich.toolsAt({ x: ev.clientX, y: ev.clientY }, (cmd, value) => change(anchor, cmd, value), padBookHref());
+        NotebookRich.toolsAt({ x: ev.clientX, y: ev.clientY }, (cmd, value) => change(anchor, cmd, value));
       },{signal});
     }
     return E;
@@ -6587,6 +6773,7 @@
   }
   async function closePad() {
     if (!padOpen()) return;
+    if (PADE) R.padCaret = PADE.linkAnchor();
     if (PADE) { if(PADE.dispose)PADE.dispose();else PADE.save(); }
     PADE = null;
     if ($('pad').contains(document.activeElement)) document.activeElement.blur();
@@ -7196,7 +7383,7 @@
     if (event.button === 0 && !event.target.closest('#pad-stack-pop, #pad-list-menu, [data-pad-stack]')) closePadStack();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || sharePreview.open || $('pad-delete-dialog').open) return;
+    if (event.key !== 'Escape' || sharePreview.open || rememberDialog.open || $('pad-delete-dialog').open) return;
     if (!$('pad-list-menu').hidden) { event.stopImmediatePropagation(); $('pad-list-menu').hidden = true; }
     else if (!$('pad-stack-pop').hidden) { event.stopImmediatePropagation(); const stack = PADV.stack; closePadStack(); stack?.focus(); }
     else if (reader.hidden && NB.view === 'pads' && PADV.fullStack && !PADV.open) { event.stopImmediatePropagation(); exitExpandedStack(); }

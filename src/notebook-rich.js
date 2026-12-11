@@ -95,18 +95,16 @@ const NotebookRich = (() => {
     return true;
   }
   function closePanel() { panel?.remove(); panel = null; panelReturnFocus = null; }
-  function toolsAt(point, apply, bookLink) {
+  function toolsAt(point, apply) {
     closePanel();
     const bar = document.createElement('div'); panel = bar; bar.className = 'nr-toolbar'; bar.setAttribute('role','toolbar'); bar.setAttribute('aria-label','Оформление записи');
     const tools = [['Жирный (Ctrl+B)','Ж','bold'],['Курсив (Ctrl+I)','К','italic'],['Подчёркивание (Ctrl+U)','Ч','underline'],['Маркер','●','marker'],['Цитата','❝','quote'],['Ссылка','','link']];
-    if (bookLink) tools.push(['Ссылка на место в книге','','book']);
     for (const [label,glyph,key] of tools) {
       const item = button(label,glyph,key);
       if (key === 'marker') {
         item.style.color = colors[markerColor][1];
         item.setAttribute('aria-label', 'Маркер: ' + colors[markerColor][0]);
       }
-      if (key === 'book') item.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg>';
       if (key === 'link') {
         item.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a4 4 0 0 0 5.7 0l4-4a4 4 0 0 0-5.7-5.7l-2.3 2.3m2.3 5.4a4 4 0 0 0-5.7 0l-4 4a4 4 0 0 0 5.7 5.7l2.3-2.3"/></svg>';
       }
@@ -128,20 +126,18 @@ const NotebookRich = (() => {
         }
         bar.append(button('Убрать маркер','×','color-off')); position(); return;
       }
-      if (cmd === 'link' || cmd === 'book') {
-        const internal = cmd === 'book';
-        const prompt = internal ? 'Подпись ссылки' : 'Адрес ссылки';
+      if (cmd === 'link') {
+        const prompt = 'Адрес ссылки';
         const input = document.createElement('input');
-        input.type = internal ? 'text' : 'url';
+        input.type = 'url';
         input.placeholder = prompt;
         input.setAttribute('aria-label', prompt);
-        const submit = button(internal ? 'Вставить ссылку' : 'Применить ссылку', '✓', 'submit');
-        const secondary = button(internal ? 'Отмена' : 'Убрать ссылку', '×', 'cancel');
+        const submit = button('Применить ссылку', '✓', 'submit');
+        const secondary = button('Убрать ссылку', '×', 'cancel');
         const confirm = () => {
-          const text = input.value.trim();
-          const value = internal ? text && { label: text, href: bookLink } : safeHref(text);
+          const value = safeHref(input.value.trim());
           if (!value) {
-            input.setCustomValidity(internal ? 'Введите подпись ссылки' : 'Введите адрес http, https или ссылку на место в Полке');
+            input.setCustomValidity('Введите адрес http, https или ссылку на место в Полке');
             input.reportValidity();
             return;
           }
@@ -156,8 +152,8 @@ const NotebookRich = (() => {
         submit.onclick = (event) => { event.stopPropagation(); confirm(); };
         secondary.onclick = (event) => {
           event.stopPropagation();
-          if (internal) closeTools();
-          else { closePanel(); apply('link', null); }
+          closePanel();
+          apply('link', null);
         };
         panelReturnFocus = document.activeElement;
         bar.replaceChildren(input, submit, secondary);
@@ -430,7 +426,6 @@ const NotebookRich = (() => {
     }
     function command(key,value,pos={...readSelection()}){
       if(!editable()||disposed)return;
-      if (key === 'book' && value) { replaceAt(pos, [{ text: value.label, link: value.href }]); return; }
       if(key==='link'&&value&&pos.start===pos.end){replaceAt(pos,[{text:value,link:value}]);return;}
       if(pos.start===pos.end&&key==='quote'){
         const text=pages[pos.block].map(r=>r.text).join('');pos={...pos,start:text.lastIndexOf('\n',pos.start-1)+1,end:text.indexOf('\n',pos.end)};if(pos.end<0)pos.end=text.length;
@@ -449,7 +444,7 @@ const NotebookRich = (() => {
     const menu=(event)=>{
       const pos={...readSelection()};
       const rect=getSelection()?.rangeCount?getSelection().getRangeAt(0).getBoundingClientRect():null;
-      toolsAt({x:event.clientX??rect?.left??0,y:event.clientY??rect?.top??0},(k,v)=>command(k,v,pos),config.bookLink?.());
+      toolsAt({x:event.clientX??rect?.left??0,y:event.clientY??rect?.top??0},(k,v)=>command(k,v,pos));
     };
     function keydown(e){
       if(!editable())return;
@@ -615,6 +610,15 @@ const NotebookRich = (() => {
     const api={save,dispose,move,command,refresh,applyColors:appearance,reflowAfterFont:()=>{if(hosts[0].isConnected&&hosts[0].getClientRects().length){const focused=hosts.some(h=>h.contains(document.activeElement));refresh({...readSelection()},focused);}},
       get pages(){return pages.map(p=>p.map(r=>r.text).join(''));},get cur(){return first;},
       anchor:()=>{const s=spans[first];return {block:s.block,caret:s.start};},
+      rememberCaret: readSelection,
+      linkAnchor: () => {
+        const { block, start } = readSelection();
+        return { block, caret: start };
+      },
+      insertLink(label, href, anchor = api.linkAnchor()) {
+        const { block, caret } = anchor;
+        replaceAt({ block, start: caret, end: caret }, [{ text: label, link: href }]);
+      },
       setOption:(key,value)=>{opts=config.setOption(key,value);api.reflowAfterFont();},
       focusEnd:()=>{const block=pages.length-1,at=length(pages[block]);api.restorePreviewAnchor({block,caret:at});},
       restorePreviewAnchor:({block,caret,end},focus=true)=>{block=Math.max(0,Math.min(block,pages.length-1));const start=Math.max(0,Math.min(caret,length(pages[block])));const p={block,start,end:Math.max(start,Math.min(end??start,length(pages[block])))};selection=p;refresh(p,focus);},

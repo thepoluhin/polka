@@ -49,9 +49,10 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FAIL ') + m); if (!c) process
   const rq1 = await page.textContent('#remember .rm-quote, #remember .rm-thought');
   await page.screenshot({ path: OUT + '/1-library.png' });
   await page.reload(); await page.waitForFunction(() => !window.__polka.L.scanning && window.__polka.L.entries.length > 2); await page.waitForTimeout(300);
-  ok(await page.textContent('#remember .rm-quote, #remember .rm-thought') === rq1, 'в течение дня та же цитата');
+  const rq2 = await page.textContent('#remember .rm-quote, #remember .rm-thought');
+  ok(rq2 !== rq1, 'при повторном открытии новая цитата');
   await page.click('[data-rm="more"]'); await page.waitForTimeout(200);
-  ok(await page.textContent('#remember .rm-quote, #remember .rm-thought') !== rq1, '«Ещё одну» меняет цитату');
+  ok(await page.textContent('#remember .rm-quote, #remember .rm-thought') !== rq2, '«Ещё» меняет цитату');
   await page.click('[data-rm="off"]'); await page.waitForTimeout(200);
   ok(!(await page.isVisible('#remember')), '«Больше не показывать» скрывает');
   await page.click('.toast-act'); await page.waitForTimeout(200);
