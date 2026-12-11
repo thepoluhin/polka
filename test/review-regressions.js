@@ -200,17 +200,36 @@ async function run() {
     await page.keyboard.press('Escape');
     const beforePreview = await savedPosition();
     assert.deepEqual({ ch: beforePreview.ch, off: beforePreview.off }, returnPosition);
-    const homeCard = page.locator('#remember .rm-card').first();
-    await homeCard.click();
-    assert.equal(await homeCard.getByRole('button').count(), 0);
+    const homeCard = page.locator('#remember').getByRole('button', { name: 'Подробнее' }).first();
+    await homeCard.locator('.rm-quote').click();
+    const rememberDialog = page.getByRole('dialog', { name: 'Цитата' });
+    await rememberDialog.waitFor();
     assert.ok(await page.locator('#reader').isHidden());
+    assert.deepEqual(await savedPosition(), beforePreview);
+    await rememberDialog.getByRole('button', { name: 'Открыть в книге' }).click();
+    await rememberDialog.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => window.__polka.R.ch === 1 && !window.__polka.R.rendering);
+    const backToLibrary = page.getByRole('button', { name: '← Вернуться на главную' });
+    await backToLibrary.click();
+    await homeCard.waitFor();
+    assert.deepEqual(await savedPosition(), beforePreview);
+
+    await page.locator('#grid [data-stk]').first().dispatchEvent('mouseover', { bubbles: true });
+    const stickerPreview = page.locator('#stk-tip');
+    await stickerPreview.waitFor();
+    assert.doesNotMatch(await stickerPreview.textContent(), /Открыть на этом месте/);
+    await stickerPreview.locator('[data-stkopen]').first().click();
+    await backToLibrary.waitFor();
+    await page.waitForFunction(() => window.__polka.R.ch === 1 && !window.__polka.R.rendering);
+    await backToLibrary.click();
+    await homeCard.waitFor();
+    assert.deepEqual(await savedPosition(), beforePreview);
 
     // Открытие записи через вкладку на главной, как при обычном использовании.
     await page.locator('#lib-tabs [data-view="notebook"]').click();
     const quoteCard = page.locator('[data-nbi]').first();
     await quoteCard.click();
     await page.waitForFunction(() => window.__polka.R.ch === 1 && !window.__polka.R.rendering);
-    const backToLibrary = page.getByRole('button', { name: '← Вернуться на главную' });
     await backToLibrary.waitFor();
     await delay(500);
     assert.equal(await page.locator('.flash-mark').count(), 0);
@@ -406,7 +425,7 @@ async function run() {
     assert.equal(await sideText.inputValue(), 'После');
     assert.ok((await sideText.boundingBox()).x > (await figure.boundingBox()).x + (await figure.boundingBox()).width);
     await figure.click({ button: 'right' });
-    assert.equal(await page.locator('.nr-toolbar [data-command=book]').count(), 1);
+    assert.equal(await page.locator('.nr-toolbar [data-command=book]').count(), 0);
     assert.equal(await page.locator('.nr-toolbar :is([data-command=copy],[data-command=paste])').count(), 0);
     await page.evaluate(async () => {
       await window.__pad.close();
@@ -866,24 +885,57 @@ async function run() {
     await page.evaluate(async (id) => {
       const { L, R, openEntry, goTo } = window.__polka;
       await openEntry(L.entries.find((entry) => entry.id === id));
-      if (R.ch !== 1) await goTo(1, { page: 0 });
+      await goTo(1, { page: 0 });
       await window.__pad.open();
     }, id);
     const sidebar = page.locator('#pad-sheet');
-    const bookLink = page.locator('.nr-toolbar [data-command=book]');
+    await sidebar.locator('.pad-ta:visible').fill('До После');
+    await sidebar.locator('.pad-ta:visible').evaluate(field => field.setSelectionRange(3, 3));
     await sidebar.dispatchEvent('contextmenu', { bubbles: true, button: 2, clientX: 900, clientY: 240 });
-    await bookLink.click();
-    const label = page.getByRole('textbox', { name: 'Подпись ссылки', exact: true });
-    assert.equal(await label.inputValue(), '');
-    await label.press('Escape');
-    assert.equal(await sidebar.locator('[data-nr-link]').count(), 0);
-    await sidebar.dispatchEvent('contextmenu', { bubbles: true, button: 2, clientX: 900, clientY: 240 });
-    await bookLink.click();
-    await label.fill('Гл. 12 Стр. 2');
-    await label.press('Enter');
-    const savedLink = sidebar.getByRole('link', { name: 'Гл. 12 Стр. 2', exact: true });
+    await page.locator('.nr-toolbar').waitFor();
+    assert.equal(await page.locator('.nr-toolbar [data-command="book"]').count(), 0);
+    await page.locator('#flow').dispatchEvent('pointerdown', { bubbles: true, button: 0 });
+    const selectBookRange = () => page.evaluate(() => {
+      NotebookRich.closePanel();
+      const flow = document.getElementById('flow');
+      const view = document.getElementById('viewport').getBoundingClientRect();
+      const walker = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        if (text.length < 170) continue;
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, 170);
+        const first = range.getClientRects()[0];
+        if (!first || first.left < view.left - 2 || first.right > view.right + 2 || first.top < view.top || first.bottom > view.bottom) continue;
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        return range.toString().replace(/\u00ad/g, '').trim();
+      }
+      throw new Error('No visible range for the notebook link');
+    });
+    const selectedText = await selectBookRange();
+    await page.locator('#flow').dispatchEvent('contextmenu', { bubbles: true, button: 2 });
+    await page.getByRole('button', { name: 'Ссылка в блокнот', exact: true }).click();
+    const linkNameDialog = page.getByRole('dialog', { name: 'Название ссылки', exact: true });
+    const linkName = linkNameDialog.getByRole('textbox', { name: 'Название ссылки' });
+    assert.equal(await linkName.inputValue(), '');
+    await linkName.fill('Отменённая ссылка');
+    await linkName.press('Escape');
+    assert.equal(await sidebar.getByRole('link').count(), 0);
+    await selectBookRange();
+    await page.locator('#flow').dispatchEvent('contextmenu', { bubbles: true, button: 2 });
+    await page.getByRole('button', { name: 'Ссылка в блокнот', exact: true }).click();
+    assert.equal(await linkName.inputValue(), '');
+    await linkName.fill('Почему меняется временная линия');
+    await linkName.press('Enter');
+    const savedLink = sidebar.getByRole('link');
     const target = new URL(await savedLink.getAttribute('href'));
     assert.equal(target.searchParams.get('ch'), '1');
+    assert.equal(target.searchParams.get('selection'), '1');
+    assert.ok(Number(target.searchParams.get('len')) > 120);
+    const linkLabel = await savedLink.textContent();
+    assert.equal(linkLabel, 'Почему меняется временная линия');
+    assert.equal(await savedLink.evaluate(link => link.closest('[data-nr-block]').textContent), 'До ' + linkLabel + 'После');
     await page.evaluate(async () => {
       await window.__pad.close();
       window.__polka.changeSetting('size', 22);
@@ -893,6 +945,10 @@ async function run() {
     assert.equal(await savedLink.getAttribute('href'), target.href);
     await savedLink.click();
     await page.waitForFunction(() => window.__polka.R.ch === 1);
+    await page.waitForFunction(() => CSS.highlights.has('notebook-selection'));
+    assert.equal(await page.evaluate(() => [...CSS.highlights.get('notebook-selection')][0].toString().replace(/\u00ad/g, '').trim()), selectedText);
+    await page.getByRole('button', { name: '← Вернуться к чтению' }).click();
+    assert.equal(await page.evaluate(() => CSS.highlights.has('notebook-selection')), false);
 
     await page.evaluate(() => window.__pad.close());
     for (const width of [2048, 1040]) {
@@ -959,6 +1015,127 @@ async function run() {
       return openEntry(L.entries.find((entry) => entry.id === id));
     }, id);
     assert.ok(await page.evaluate((id) => !JSON.parse(localStorage.getItem('polka.pads'))[id], id));
+
+    const shortQuote = 'Короткая цитата.';
+    const longQuote = ('Здесь продолжается полный текст длинной цитаты.\n\n').repeat(40) + 'Последняя строка.';
+    for (let i = 1; i <= 16; i++) {
+      books.set('/books/volume-' + i + '.fb2', Buffer.concat([fixture, Buffer.from('\n<!-- volume ' + i + ' -->')]));
+    }
+    await page.setViewportSize({ width: 1500, height: 590 });
+    await page.evaluate(({ id, shortQuote, longQuote }) => {
+      const t = Date.now() - 86400000 * 2;
+      localStorage.removeItem('polka.remember');
+      localStorage.setItem('polka.notes', '{}');
+      localStorage.setItem('polka.quotes', JSON.stringify({ [id]: [
+        { id: 'short', text: shortQuote, t },
+        { id: 'long', text: longQuote, t, tags: ['чтение'], note: 'Сохранённая мысль.' },
+      ] }));
+    }, { id, shortQuote, longQuote });
+    await page.reload();
+    const laterShelf = page.locator('#shelves [data-shelf="later"]');
+    await page.waitForFunction(() => window.__polka?.L.entries.length >= 19 && !window.__polka.L.scanning);
+    assert.ok(Number(await laterShelf.locator('small').textContent()) >= 16);
+    assert.equal(await laterShelf.locator('.spines i').count(), 14);
+    assert.equal(await laterShelf.locator('.spines').textContent(), '');
+    const cards = page.locator('#remember').getByRole('button', { name: 'Подробнее' });
+    assert.equal(await cards.count(), 2);
+    const longCard = cards.filter({ hasText: /^«Здесь продолжается/ });
+    await longCard.locator('.rm-details').click();
+    await rememberDialog.waitFor();
+    assert.ok(!(await longCard.textContent()).includes('Последняя строка.'));
+    assert.equal(await rememberDialog.locator('#remember-quote').textContent(), '«' + longQuote + '»');
+    assert.match(await rememberDialog.locator('#remember-book').textContent(), /Дом у реки/);
+    assert.ok(await rememberDialog.locator('#remember-author').isVisible());
+    assert.doesNotMatch(await rememberDialog.textContent(), /Сохранено \d/);
+    assert.equal(await rememberDialog.locator('#remember-tags').textContent(), '#чтение');
+    assert.equal(await rememberDialog.locator('#remember-thought').textContent(), 'Сохранённая мысль.');
+    const quoteContent = rememberDialog.locator('#remember-content');
+    assert.ok(await quoteContent.evaluate(el => el.scrollHeight > el.clientHeight));
+    await rememberDialog.getByRole('button', { name: 'Открыть в книге' }).scrollIntoViewIfNeeded();
+    assert.ok(await quoteContent.evaluate(el => el.scrollTop > 0));
+    const closeQuote = await rememberDialog.getByRole('button', { name: 'Закрыть' }).boundingBox();
+    assert.ok(closeQuote && closeQuote.y >= 0 && closeQuote.y + closeQuote.height < 590);
+    await page.keyboard.press('Escape');
+    await rememberDialog.waitFor({ state: 'hidden' });
+    assert.ok(await longCard.evaluate(el => el === document.activeElement));
+    await longCard.press('Enter');
+    await rememberDialog.waitFor();
+    assert.equal(await quoteContent.evaluate(el => el.scrollTop), 0);
+    await page.mouse.click(5, 5);
+    await rememberDialog.waitFor({ state: 'hidden' });
+    const shortCard = cards.filter({ hasText: shortQuote });
+    await shortCard.press('Enter');
+    await rememberDialog.waitFor();
+    assert.equal(await rememberDialog.locator('#remember-quote').textContent(), '«' + shortQuote + '»');
+    assert.equal(await rememberDialog.locator('#remember-tags').textContent(), '');
+    assert.ok(await rememberDialog.locator('#remember-thought').isHidden());
+    await rememberDialog.getByRole('button', { name: 'Закрыть' }).click();
+    assert.ok(await shortCard.evaluate(el => el === document.activeElement));
+
+    await page.evaluate(async (id) => {
+      const { L, openEntry, goTo } = window.__polka;
+      await openEntry(L.entries.find(entry => entry.id === id));
+      await goTo(1, { off: 80, keepOff: true });
+      document.getElementById('btn-bookmark').click();
+      await goTo(2, { off: 240, keepOff: true });
+    }, id);
+    await page.keyboard.press('Escape');
+    await page.locator('#shelves [data-shelf="reading"]').click();
+    await page.locator('[data-shview="list"]').click();
+    const ribbon = page.locator('#grid [data-cover-bookmark=' + JSON.stringify(id) + ']');
+    assert.equal(await ribbon.getAttribute('aria-label'), 'Закладки: 1');
+    await ribbon.click({ position: { x: 12, y: 7 } });
+    const bookmarkList = page.getByRole('group', { name: 'Закладки', exact: true });
+    await bookmarkList.waitFor();
+    assert.ok(await page.locator('#reader').isHidden());
+    assert.equal(await bookmarkList.getByRole('button').count(), 1);
+    await bookmarkList.getByRole('button').click();
+    await backToLibrary.waitFor();
+    assert.deepEqual(await visiblePosition(), { ch: 1, off: 80 });
+    await page.evaluate(async () => {
+      await window.__polka.goTo(2, { off: 140, keepOff: true });
+      document.getElementById('btn-bookmark').click();
+    });
+    await backToLibrary.click();
+    await page.locator('[data-shview="grid"]').click();
+    await ribbon.press('Enter');
+    await bookmarkList.waitFor();
+    assert.equal(await bookmarkList.getByRole('button').count(), 2);
+    await page.keyboard.press('Escape');
+    assert.ok(await ribbon.evaluate(el => el === document.activeElement));
+    await ribbon.click({ position: { x: 12, y: 7 } });
+    await bookmarkList.getByRole('button').last().click();
+    await backToLibrary.waitFor();
+    assert.deepEqual(await visiblePosition(), { ch: 2, off: 140 });
+    const positionAfterBookmark = await savedPosition();
+    assert.deepEqual({ ch: positionAfterBookmark.ch, off: positionAfterBookmark.off }, { ch: 2, off: 240 });
+
+    const seedSelection = await page.evaluate((book) => {
+      const items = Array.from({ length: 4 }, (_, i) => ({ id: 'rotate-' + i, text: 'Цитата ' + i, t: Date.now() - 2 * 86400000 }));
+      localStorage.setItem('polka.quotes', JSON.stringify({ [book]: items }));
+      const keys = items.slice(0, 2).map(item => book + '#' + item.id);
+      localStorage.setItem('polka.remember', JSON.stringify({ keys, seen: keys }));
+      localStorage.setItem('polka.shelves', JSON.stringify([{ id: 'rotation-test', name: 'Полка для проверки', books: [book] }]));
+      return keys;
+    }, id);
+    const selectionKeys = () => page.evaluate(() => JSON.parse(localStorage.getItem('polka.remember')).keys.slice().sort());
+    await page.reload();
+    await page.waitForFunction(() => window.__polka?.L.entries.length >= 19 && !window.__polka.L.scanning);
+    const reopened = await selectionKeys();
+    assert.equal(reopened.length, 2);
+    assert.ok(reopened.every(key => !seedSelection.includes(key)));
+    await page.evaluate(() => window.__polka.scan());
+    assert.deepEqual(await selectionKeys(), reopened);
+    await page.locator('#shelves [data-shelf="rotation-test"]').click();
+    assert.deepEqual(await selectionKeys(), seedSelection);
+    await page.locator('#lib-tabs [data-view="notebook"]').click();
+    await page.locator('#lib-tabs [data-view="books"]').click();
+    assert.deepEqual(await selectionKeys(), reopened);
+    await page.evaluate((book) => window.__polka.openEntry(window.__polka.L.entries.find(entry => entry.id === book)), id);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await selectionKeys(), seedSelection);
+    await page.getByRole('button', { name: 'Ещё', exact: true }).click();
+    assert.deepEqual(await selectionKeys(), reopened);
     assert.deepEqual(errors, []);
     console.log('Review regressions passed');
   } finally {

@@ -217,7 +217,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 0; 
 .spines i { display: block; flex: none; border-radius: 1.5px; position: relative; opacity: .92; }
 .spines i::after { content: ""; position: absolute; left: 2px; right: 2px; top: 8px; height: 1px; background: rgba(255,255,255,.32); }
 .spines i::before { content: ""; position: absolute; left: 2px; right: 2px; bottom: 7px; height: 1px; background: rgba(255,255,255,.2); }
-.spines em { font-size: 12px; color: var(--muted); margin-left: 8px; align-self: center; font-style: normal; white-space: nowrap; }
 .sh-sep { height: 14px; }
 .sh-tab.editing { display: block; }
 .sh-new { text-align: left; margin-top: 12px; padding: 4px 0; font-size: 14px; color: var(--muted); }
@@ -312,6 +311,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 0; 
 .ctx-menu[hidden] { display: none; }
 .ctx-menu button { text-align: left; padding: 8px 12px; border-radius: 8px; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ctx-menu button:hover { background: var(--hover); }
+.cx-bookmarks { display: grid; max-height: min(360px, calc(100dvh - 36px)); overflow: auto; }
+.cx-bookmarks button { white-space: normal; overflow-wrap: anywhere; }
+.cx-bookmarks button small { display: block; color: var(--muted); margin-top: 3px; }
+.cx-bookmarks button small:empty { display: none; }
 .cx-label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); padding: 10px 12px 4px; }
 .cx-check { padding-left: 32px !important; position: relative; }
 .cx-quiet { white-space: normal !important; line-height: 1.35; }
@@ -322,6 +325,11 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 0; 
 .cx-input:focus { background: var(--hover); }
 .cx-input::placeholder, .sh-input::placeholder { color: var(--muted); }
 .book-card { text-align: left; min-width: 0; content-visibility: auto; contain-intrinsic-size: 150px 300px; }
+.book-row, .book-card { position: relative; cursor: pointer; }
+.book-card:has(.cover-bookmark) { content-visibility: visible; }
+.shelf-open { position: absolute; inset: 0; }
+.book-card .cover, .book-row .br-cover { pointer-events: none; }
+.book-row .bc-more, .cover-bookmark { pointer-events: auto; }
 .book-card .cover { transition: transform .25s var(--ease), box-shadow .25s; }
 .book-card:hover .cover { transform: translateY(-4px); box-shadow: 0 2px 4px rgba(0,0,0,.08), 0 16px 32px rgba(30,30,40,.2); }
 .bc-title { margin-top: 10px; font-size: 13.5px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -723,6 +731,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 0; 
 
 /* окошко цитаты: черновик, подсказки тегов */
 ::highlight(draft) { background-color: rgba(232, 96, 60, .22); }
+::highlight(notebook-selection) { background-color: rgba(232, 96, 60, .38); }
 .qp-tags:not([hidden]) { margin-bottom: 8px; }
 .tag-chip .tc-x { margin-left: 6px; opacity: .65; font-size: 14px; line-height: 1; }
 .tag-chip:hover .tc-x { opacity: 1; }
@@ -835,7 +844,7 @@ body:has(#quote-pop:not([hidden]), #sel-bar:not([hidden])) :is(#back-pill, #toas
 .remember.rm-in { animation: fadein .45s var(--ease); }
 .rm-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 8px; }
 .rm-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.rm-card { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px; border-radius: 14px; background: var(--panel-2); }
+.rm-card { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px; border-radius: 14px; background: var(--panel-2); text-align: left; }
 .rm-card + .rm-card { display: none; }
 @container (min-width: 730px) {
   .rm-cards:has(.rm-card + .rm-card) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -849,11 +858,29 @@ body:has(#quote-pop:not([hidden]), #sel-bar:not([hidden])) :is(#back-pill, #toas
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
 .rm-thought { font-family: "Literata", Georgia, serif; color: var(--accent-ink); font-size: 14px; line-height: 1.45; margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--accent); text-wrap: pretty; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.rm-src { font-size: 12px; color: var(--muted); margin-top: auto; overflow-wrap: anywhere; }
-.rm-src b { color: var(--fg); font-weight: 600; }
+.rm-details { font-size: 13px; color: var(--fg); margin-top: auto; }
+.rm-card:hover .rm-details, .rm-card:focus-visible .rm-details { text-decoration: underline; text-underline-offset: 3px; }
 .rm-actions { display: flex; gap: 14px; font-size: 12.5px; flex-wrap: wrap; }
 .rm-actions button { color: var(--muted); padding: 4px 0; transition: color .15s; }
 .rm-actions button:hover { color: var(--fg); }
+#remember-dialog {
+  box-sizing: border-box; width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+  padding: 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+  background: var(--panel); color: var(--fg); box-shadow: var(--shadow);
+}
+#remember-dialog::backdrop { background: rgba(24, 20, 17, .50); }
+.rm-dialog-inner { display: flex; flex-direction: column; max-height: calc(100dvh - 34px); }
+#remember-dialog header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 8px 22px; }
+#remember-title { margin: 0; font-size: 17px; font-weight: 600; }
+#remember-close { color: var(--muted); width: 32px; height: 32px; border-radius: 8px; font-size: 22px; }
+#remember-content { overflow: auto; overscroll-behavior: contain; padding: 0 22px 18px; }
+#remember-quote, #remember-thought { font-family: "Literata", Georgia, serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+#remember-quote { margin: 0; font-size: 18px; line-height: 1.55; }
+#remember-thought { margin: 10px 0 0; font-size: 15px; line-height: 1.5; }
+.rm-meta { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+#remember-author { color: var(--fg); font-weight: 600; }
+.rm-record { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; }
+#remember-open-book { margin-inline-start: auto; padding: 3px 0; font-size: inherit; }
 
 /* ========== Записная книжка ========== */
 .notebook { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 44px; padding-top: 22px; align-items: start; }
@@ -1107,6 +1134,14 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 .cover.has-stk { overflow: visible; isolation: isolate; }
 .cover.has-stk .gen-cover { border-radius: inherit; z-index: 1; overflow: hidden; }
 .cover.has-stk::after { z-index: 2; border-radius: inherit; }
+.cover-bookmark { position: absolute; top: -21px; left: 6px; width: 28px; height: 28px; z-index: 0; }
+.cover-bookmark::before {
+  content: ""; position: absolute; inset: 4px 7px 0;
+  background: linear-gradient(90deg, #bc3732, #e74d43 65%, #cf3d35);
+  clip-path: polygon(0 0, 50% 31%, 100% 0, 100% 100%, 0 100%);
+}
+.cover-bookmark:hover::before, .cover-bookmark:focus-visible::before { filter: brightness(1.15); }
+.hb .cover-bookmark { top: -24px; left: 8px; width: 30px; height: 31px; }
 .stk { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 .stk i { position: absolute; right: calc(-11px - var(--sx, 0px)); width: 22px; height: 11px; border-radius: 2px 4px 4px 2px; opacity: .9; pointer-events: auto; cursor: pointer;
   box-shadow: 0 1px 2px rgba(0,0,0,.18); transition: transform .15s var(--ease), opacity .15s; }
@@ -1124,7 +1159,6 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 .st-m { display: block; color: #a9a49b; font-size: 12px; margin-top: 6px; }
 .st-m span { color: #fff; border-radius: 8px; padding: 1px 7px; margin-right: 6px; font-weight: 600; }
 .st-more { color: #a9a49b; font-size: 12px; padding: 2px 10px 4px; }
-.st-go { color: #f08a66; font-weight: 600; font-size: 13px; padding: 6px 10px 6px; }
 /* ===== Блокнот: чистый листок цвета слоновой кости ===== */
 :root { --pad-paper: #fbf7ec; --pad-ink: #2b261d; --pad-mute: #9a8f7a; }
 [data-theme="sepia"] { --pad-paper: #fdfaf2; }
@@ -1437,6 +1471,14 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 .reader-choice-error { color: var(--accent-ink); overflow-wrap: anywhere; margin: 12px 0 0; }
 .reader-choice-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
 .reader-choice-action { padding: 8px 12px; }
+#notebook-link-dialog { width: 430px; padding: 16px 18px; }
+#notebook-link-form { display: grid; gap: 12px; }
+#notebook-link-heading { margin: 0; font-size: 17px; font-weight: 600; }
+#notebook-link-name { width: 100%; min-width: 0; height: 36px; padding: 0 10px; background: var(--panel-2); border: 1px solid var(--line); }
+#notebook-link-form .reader-choice-actions { justify-content: flex-end; gap: 8px; }
+#notebook-link-form .reader-choice-action { height: 30px; padding: 0 10px; border-radius: 7px; font-size: 13px; }
+#notebook-link-insert { background: var(--panel-2); border: 1px solid var(--line); font-weight: 600; }
+#notebook-link-insert:hover { background: color-mix(in srgb, var(--panel-2), var(--fg) 7%); }
 .pad-delete h2 { font-size: 17px; margin: 0; }
 .pad-delete p { overflow-wrap: anywhere; }
 .pad-delete .reader-choice-actions { justify-content: flex-end; }
@@ -1446,7 +1488,7 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 }
 /* Внешний просмотр не создаёт личные записи */
 .file-preview #btn-pad, .file-preview #btn-bookmark, .file-preview #drawer-tabs button:not([data-tab="toc"]),
-.file-preview #sel-bar [data-act="quote"], .file-preview #be-ta,
+.file-preview #sel-bar :is([data-act="quote"], [data-act="pad-link"]), .file-preview #be-ta,
 .file-preview #be-rating, .file-preview #be-share, .file-preview #be-notes { display: none; }
 
 .stage #back-pill { position: absolute; left: 50%; bottom: 16px; pointer-events: auto; }
