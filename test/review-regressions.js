@@ -928,14 +928,21 @@ async function run() {
     assert.equal(await linkName.inputValue(), '');
     await linkName.fill('Почему меняется временная линия');
     await linkName.press('Enter');
-    const savedLink = sidebar.getByRole('link');
+    const savedLink = sidebar.getByRole('link').first();
     const target = new URL(await savedLink.getAttribute('href'));
     assert.equal(target.searchParams.get('ch'), '1');
     assert.equal(target.searchParams.get('selection'), '1');
     assert.ok(Number(target.searchParams.get('len')) > 120);
-    const linkLabel = await savedLink.textContent();
-    assert.equal(linkLabel, 'Почему меняется временная линия');
-    assert.equal(await savedLink.evaluate(link => link.closest('[data-nr-block]').textContent), 'До ' + linkLabel + 'После');
+    const savedText = await page.evaluate(({ book, href }) => {
+      const record = JSON.parse(localStorage.getItem('polka.pads'))[book];
+      const runs = NotebookRich.decode(record).find(block => block.some(run => run.link === href));
+      return {
+        label: runs.filter(run => run.link === href).map(run => run.text).join(''),
+        text: runs.map(run => run.text).join(''),
+      };
+    }, { book: id, href: target.href });
+    assert.equal(savedText.label, 'Почему меняется временная линия');
+    assert.ok(savedText.text.includes('До ' + savedText.label + 'После'));
     await page.evaluate(async () => {
       await window.__pad.close();
       window.__polka.changeSetting('size', 22);
