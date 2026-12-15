@@ -51,7 +51,11 @@ const notebookExport = shareText(src('notebook-export.js'))
 const notebookCover = fs.readFileSync(path.join(__dirname, 'src/notebook-cover.webp')).toString('base64');
 const notebookWire = fs.readFileSync(path.join(__dirname, 'src/notebook-wire.png')).toString('base64');
 const app = src('app.js').replace('__BUILD_DATE__', BUILD_DATE).replace('__NOTEBOOK_COVER__', notebookCover);
+const { transformSync } = require('esbuild');
 const scripts = [fflate, fs.readFileSync(path.join(__dirname, 'build/hyph.js'), 'utf8'), src('parsers.js'), src('diary.js'), src('notebook-rich.js'), SOUNDS, quoteCard, notebookExport, app]
+  .map((code) => transformSync(code, {
+    minify: true, charset: 'utf8', legalComments: 'inline', target: 'es2022',
+  }).code)
   // HTML normalizes CRLF before checking inline-script CSP hashes.
   .map((code) => '\n' + code.replace(/\r\n?/g, '\n') + '\n');
 const crypto = require('crypto');
@@ -77,4 +81,4 @@ fs.writeFileSync('dist/app/index.html', html);
 for (const f of ['main.js', 'preload.js', 'package.json']) fs.copyFileSync(path.join('electron', f), path.join('dist/app', f));
 if (fs.existsSync('src/guide/guide.fb2')) fs.copyFileSync('src/guide/guide.fb2', 'dist/app/guide.fb2');
 if (fs.existsSync('build/icon.png')) fs.copyFileSync('build/icon.png', 'dist/app/icon.png');
-console.log('dist/Полка.html', (html.length / 1024).toFixed(0) + ' KB');
+console.log('dist/Полка.html', (Buffer.byteLength(html) / 1024).toFixed(0) + ' KB');

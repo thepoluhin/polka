@@ -98,8 +98,21 @@ function scan(d) { let o = []; for (const it of fs.readdirSync(d, { withFileType
   console.log('resize pct', before, '->', after);
   await page.screenshot({ path: OUT + '/12-resized.png' });
   await page.setViewportSize({ width: 1400, height: 900 }); await page.waitForTimeout(500);
+  // Закрытие во время набора не должно запустить поиск по следующей книге.
+  await page.evaluate(() => {
+    const input = document.getElementById('book-search');
+    input.value = 'отец';
+    input.dispatchEvent(new Event('input'));
+    document.getElementById('btn-back').click();
+  });
+  await page.waitForTimeout(650);
+  assert.deepEqual(await page.evaluate(() => {
+    const { R } = window.__polka;
+    return [R.book, R.snipText, R.units, R.fxEl, R.normCache, R.searchRes.length,
+      document.querySelectorAll('#search-results button, #toc-list button, .fs-vp > *').length,
+      document.getElementById('book-search').value];
+  }), [null, null, null, null, null, 0, 0, '']);
   // в библиотеку и epub
-  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.waitForTimeout(400);
   await page.evaluate(() => window.__polka.changeSetting('theme', 'light'));
   await page.waitForTimeout(300);
   await page.screenshot({ path: OUT + '/13-library-continue.png' });

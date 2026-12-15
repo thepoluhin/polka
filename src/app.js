@@ -365,20 +365,26 @@
   }
 
   async function makeThumb(bytes, type) {
+    let img, url;
     try {
       const blob = new Blob([bytes], { type: type || 'image/jpeg' });
-      let img;
       try { img = await createImageBitmap(blob); }
       catch (e) {
-        img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(blob); });
+        url = URL.createObjectURL(blob);
+        img = new Image();
+        img.src = url;
+        await img.decode();
       }
       const w = 320, h = Math.round(img.height * w / img.width);
       if (!h || h > 2000) return null;
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       c.getContext('2d').drawImage(img, 0, 0, w, h);
-      if (img.close) img.close(); else URL.revokeObjectURL(img.src); // память картинки — сразу, не ждать сборщика
       return c.toDataURL('image/jpeg', 0.86);
     } catch (e) { return null; }
+    finally {
+      img?.close?.();
+      if (url) URL.revokeObjectURL(url);
+    }
   }
 
   async function ensureMeta(e) {
@@ -1059,7 +1065,11 @@
       else if (bookStatus(progress()[R.id]) === 'reading' && SH.tab !== 'reading') { SH.tab = 'reading'; SH.page = 0; }
     }
     for (const u of R.book.urls) URL.revokeObjectURL(u);
-    R.book = null; R.nodes = null; R.texts = null; R.noteCache = null; R.normCache = null;
+    R.book = null; R.nodes = null; R.noteCache = null;
+    R.snipText = null; R.units = null; R.fxEl = null;
+    resetBookSearch();
+    $('toc-list').replaceChildren();
+    $('toc-cover').replaceChildren();
     R.filePreview = false;
     if (filePreview) { R.entry = null; R.id = null; }
     reader.classList.remove('file-preview');
@@ -1737,7 +1747,7 @@
   }
   function flipPrepare() {
     if (!fancyFlip() || FLIP.key === cloneKey()) return;
-    if (window.cancelIdleCallback) cancelIdleCallback(FLIP.idle);
+    cancelFlipPreparation();
     FLIP.idle = window.requestIdleCallback ? requestIdleCallback(buildClones, { timeout: 500 }) : setTimeout(buildClones, 200);
   }
   function buildClones() {
@@ -1763,8 +1773,15 @@
   }
   function finishFlip() { if (FLIP.cur) FLIP.cur.stop(); }
   // убрать копии (перед сменой вёрстки), чтобы браузер не пересчитывал их вместе с главой
+  function cancelFlipPreparation() {
+    if (window.cancelIdleCallback) cancelIdleCallback(FLIP.idle);
+    else clearTimeout(FLIP.idle);
+    FLIP.idle = 0;
+  }
   function dropClones() {
     finishFlip();
+    cancelFlipPreparation();
+    if (FLIP.cv && FLIP.cv.width) FLIP.cv.width = 0;
     if (FLIP.slots) for (const s of FLIP.slots) s.querySelector('.fs-vp').replaceChildren();
     FLIP.key = '';
   }
@@ -2482,9 +2499,17 @@
       return ENT[e.toLowerCase()] ?? m;
     });
   }
-  function chapterTexts() {
-    if (!R.texts) R.texts = R.book.chapters.map((c) => plainText(c.html));
-    return R.texts;
+  let searchTimer, searchFocusTimer;
+  function resetBookSearch() {
+    clearTimeout(searchTimer);
+    clearTimeout(searchFocusTimer);
+    R.normCache = null;
+    R.searchRes = [];
+    R.searchQ = '';
+    R.searchIdx = -1;
+    $('book-search').value = '';
+    $('search-info').textContent = '';
+    $('search-results').replaceChildren();
   }
   // Нормализация для поиска: регистр, ё/е, любые пробелы и переводы строк, невидимые символы
   // (мягкий перенос, нулевой ширины, ударения) не важны. map[i] — позиция символа в исходной строке.
@@ -2529,13 +2554,16 @@
         c = c.toLowerCase();
         if (c === 'ё') c = 'е';
       }
-      out.push(c); map.push(i);
+      out.push(c);
+      for (let j = 0; j < c.length; j++) map.push(i);
     }
-    return { t: out.join(''), map };
+    return { t: out.join(''), map: Int32Array.from(map) };
   }
   const normQuery = (q) => normMap(q).t.trim();
 
   function runSearch(q) {
+    clearTimeout(searchTimer);
+    if (!R.book) return;
     const box = $('search-results');
     const nq = normQuery(q);
     R.searchIdx = -1;
@@ -2544,27 +2572,33 @@
     const res = [];
     const b = R.book;
     const clean = (x) => x.replace(/[­​-‏⁠﻿]/g, '').replace(/\s+/g, ' ');
-    chapterTexts().forEach((t, ch) => {
-      if (res.length >= 5000) return;
-      // нормализованный текст главы готовится один раз на книгу, а не при каждом запросе
-      R.normCache = R.normCache || [];
-      if (!R.normCache[ch]) { const nm = normMap(t); R.normCache[ch] = { t: nm.t, map: Int32Array.from(nm.map) }; }
-      const { t: nt, map } = R.normCache[ch];
+    R.normCache ||= [];
+    for (let ch = 0; ch < b.chapters.length && res.length < 5000; ch++) {
+      if (!R.normCache[ch]) {
+        const text = plainText(b.chapters[ch].html);
+        const { t, map } = normMap(text);
+        R.normCache[ch] = { text, t, map };
+      }
+      const { text: t, t: nt, map } = R.normCache[ch];
       let i = nt.indexOf(nq), k = 0;
       while (i >= 0 && res.length < 5000) {
         const s0 = map[i], e0 = map[i + nq.length - 1] + 1;
-        res.push({ ch, k, off: s0, len: e0 - s0, frac: s0 / Math.max(1, t.length),
-          before: clean(t.slice(Math.max(0, s0 - 60), s0)), hit: clean(t.slice(s0, e0)), after: clean(t.slice(e0, e0 + 80)) });
+        res.push({ ch, k, off: s0, len: e0 - s0, frac: s0 / Math.max(1, t.length) });
         k++;
         i = nt.indexOf(nq, i + nq.length);
       }
-    });
+    }
     R.searchRes = res;
     $('search-info').textContent = res.length ? 'Найдено: ' + res.length + (res.length >= 5000 ? '+' : '') + (res.length > 500 ? ' (в списке первые 500, Enter и F3 — по всем)' : '') : 'Ничего не найдено';
     box.innerHTML = res.slice(0, 500).map((r, i) => {
+      const { text } = R.normCache[r.ch];
+      const end = r.off + r.len;
+      const before = clean(text.slice(Math.max(0, r.off - 60), r.off));
+      const hit = clean(text.slice(r.off, end));
+      const after = clean(text.slice(end, end + 80));
       const pct = Math.round((b.offsets[r.ch] + b.chapters[r.ch].len * r.frac) / b.totalLen * 100);
       return '<button class="toc-item sr-item" data-i="' + i + '" style="flex-direction:column;align-items:stretch;gap:4px"><span class="bm-snippet">…' +
-        esc(r.before) + '<mark>' + esc(r.hit) + '</mark>' + esc(r.after) + '…</span><span class="bm-meta">' + pct + '%</span></button>';
+        esc(before) + '<mark>' + esc(hit) + '</mark>' + esc(after) + '…</span><span class="bm-meta">' + pct + '%</span></button>';
     }).join('');
   }
   // следующее (или предыдущее) совпадение относительно текущего места
@@ -2700,8 +2734,9 @@
     native?.setReadingKeepAwake?.(S.keepAwake === true && !!R.book).catch(console.warn);
   }
   function changeSetting(k, v) {
-    if (['font', 'size', 'lh', 'width', 'cols', 'justify', 'hyph', 'focus', 'typo'].includes(k)) dropClones();
+    if (['font', 'size', 'lh', 'width', 'cols', 'justify', 'hyph', 'focus', 'typo', 'flip'].includes(k)) dropClones();
     S[k] = v; saveSettings(); applyTheme(); syncSettings();
+    if (k === 'flip') flipPrepare();
     if (k === 'font') PADE?.reflowAfterFont();
     if (k === 'keepAwake') syncReadingPower();
     if (k === 'focus') { applyFocus(); if (fxOn()) fxPick(); }
@@ -3025,13 +3060,17 @@
   $('btn-fullscreen').onclick = toggleFullscreen;
   $('btn-search').onclick = () => {
     closePanels(); $('search-drawer').hidden = false; $('scrim').hidden = false;
-    setTimeout(() => { $('book-search').focus(); $('book-search').select(); }, 50);
+    clearTimeout(searchFocusTimer);
+    searchFocusTimer = setTimeout(() => { if ($('search-drawer').hidden) return; $('book-search').focus(); $('book-search').select(); }, 50);
   };
   // для больших книг — чуть дольше ждём окончания набора и ищем от 3 букв (Enter ищет сразу)
-  const runSearchFast = debounce(() => runSearch($('book-search').value), 250);
-  const runSearchSlow = debounce(() => { const q = $('book-search').value.trim(); if (q.length >= 3 || !q) runSearch(q); }, 550);
-  const runSearchSoon = () => (R.book && R.book.totalLen > 1500000 ? runSearchSlow : runSearchFast)();
-  $('book-search').oninput = runSearchSoon;
+  $('book-search').oninput = () => {
+    clearTimeout(searchTimer);
+    const q = $('book-search').value.trim();
+    const large = R.book?.totalLen > 1500000;
+    if (q.length < (large ? 3 : 2)) return runSearch('');
+    searchTimer = setTimeout(() => runSearch(q), large ? 550 : 250);
+  };
   $('book-search').addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter') return;
     ev.preventDefault(); ev.stopPropagation();
