@@ -4,7 +4,7 @@
 <book-title>Как здесь всё устроено</book-title>
 <annotation><p>Путеводитель по «Полке». В книге показано, как читать, возвращаться к цитатам и работать с блокнотом.</p></annotation>
 <coverpage><image l:href="#cover.jpg"/></coverpage><lang>ru</lang></title-info>
-<document-info><program-used>Polka 2.4.1</program-used><version>2.4.1</version></document-info></description>
+<document-info><program-used>Polka 2.4.2</program-used><version>2.4.2</version></document-info></description>
 <body>
 <section id="guide-chapter-1"><title><p>Здравствуйте</p></title>
 <p>Вы уже внутри «Полки». Откройте оглавление клавишей <strong>T</strong>, чтобы перейти к нужной главе. Если вы впервые здесь, начните с «Полки» и «Как листать».</p>
