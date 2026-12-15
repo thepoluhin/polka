@@ -1950,7 +1950,7 @@
   }
 
   // ---------- звук листания ----------
-  // Запись перелистывания настоящей книги (Kenney, «RPG Audio», CC0), смягчённая: без удара листа в конце.
+  // «Старый том» — один и тот же звук сгиба и касания листа для всех анимаций.
   const SND = { ctx: null, bufs: null, loading: null };
   function soundWarm() {
     if (SND.ctx || !window.POLKA_SOUNDS || S.sound === 'off') return;
