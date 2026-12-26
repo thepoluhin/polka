@@ -11,9 +11,12 @@ const names=['Северова - Дом у реки.fb2','Morgan - The Lighthous
 const data=names.map(name=>fs.readFileSync(path.join(__dirname,'../testbooks',name)));
 const stats=[0,0,0];let reads=0,blocked=false,version='1';
 const options={dir,vault,env:Object.fromEntries(providers.map(k=>['POLKA_'+k.toUpperCase()+'_CLIENT_ID','test'])),
-  login:async()=>({}),api:key=>{
+  login:async key=>key==='yandex'?{manual:true,code_verifier:'private-verifier'}:{},api:key=>{
     const i=providers.indexOf(key),file=data[i];
-    return {root:'r',token:async()=>({access:'private-token'}),list:async(s,k)=>{
+    return {root:'r',token:async params=>{
+      if(key==='yandex')assert.deepEqual(params,{code:'0123456',code_verifier:'private-verifier',grant_type:'authorization_code'});
+      return {access:'private-token'};
+    },list:async(s,k)=>{
       if(blocked)throw Error('Offline');
       return k==='r'?[{key:'x',name:'Мои книги',dir:true}]:k==='x'?[{key:'y',name:'Вложенная',dir:true}]:
         [{key:'q',name:'42'+['.fb2','.epub','.fb2.zip'][i],size:file.length,version},{name:'skip.txt'}];
@@ -33,6 +36,10 @@ async function transport(){
     const auth=await authorize(key,'demo',async url=>{
       const q=new URL(url).searchParams;
       assert.equal(q.get('code_challenge_method'),'S256');
+      if(key==='yandex'){
+        assert.equal(q.get('redirect_uri'),'https://oauth.yandex.ru/verification_code');
+        assert.equal(q.get('scope'),'cloud_api:disk.read');return;
+      }
       const back=q.get('redirect_uri')+'?code=test&state=';
       assert.equal((await fetch(back+'wrong')).status,400);
       await fetch(back+q.get('state'));
@@ -59,6 +66,9 @@ async function transport(){
 (async()=>{
   await transport();
   let action=library(options);
+  assert.deepEqual(await action('login','yandex'),{manual:true});
+  await action('cancel');
+  await assert.rejects(action('confirmCode','yandex','0123456'));
   const b=await chromium.launch();
   try{
     const p=await b.newPage();p.setDefaultTimeout(8000);
@@ -76,6 +86,13 @@ async function transport(){
     for(let i=0;i<3;i++){
       await p.click(i?'#cloud-open':'#cloud-empty');
       await p.getByText('Войти и выбрать папку',{exact:true}).first().click();
+      if(!i){
+        const code=p.getByPlaceholder('Код Яндекса');
+        await code.fill('123');
+        assert.ok(await p.getByText('Подтвердить код').isDisabled());
+        await code.fill('0123456');
+        await code.press('Enter');
+      }
       await p.getByText('Мои книги',{exact:true}).click();
       await p.getByText('Вложенная',{exact:true}).waitFor();
       await p.getByText('Подключить эту папку с подпапками',{exact:true}).click();

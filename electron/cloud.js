@@ -7,7 +7,9 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 function library({dir,vault,open,env=process.env,api=providerApi,login=authorize}) {
   const file=path.join(dir,'sources.json');
   let sources=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{};
-  let pending,controller,budget=8*1024*1024;
+  let pending,controller,challenge,budget=8*1024*1024;
+  const clientFile=path.join(dir,'clients.json');
+  const local=fs.existsSync(clientFile)?JSON.parse(fs.readFileSync(clientFile,'utf8')):{};
   const downloads=new Map(), failures=new Map();
   function commit(next) {
     fs.mkdirSync(dir,{recursive:true});
@@ -27,7 +29,7 @@ function library({dir,vault,open,env=process.env,api=providerApi,login=authorize
     }};
   }
   function client(key){
-    return {id:env['POLKA_'+key.toUpperCase()+'_CLIENT_ID'],secret:env.POLKA_GOOGLE_CLIENT_SECRET};
+    return {id:env['POLKA_'+key.toUpperCase()+'_CLIENT_ID']||local[key],secret:env.POLKA_GOOGLE_CLIENT_SECRET};
   }
   const cache=item=>path.join(dir,hash(item.id+'|'+item.version+'|'+item.size)+'.book');
   const offline=item=>fs.statSync(cache(item),{throwIfNoEntry:false})?.size===item.size;
@@ -53,18 +55,32 @@ function library({dir,vault,open,env=process.env,api=providerApi,login=authorize
     }
     return books;
   }
-  function cancel(){controller?.abort();controller=null;pending=null;}
+  function cancel(){controller?.abort();controller=null;pending=null;challenge=null;}
   async function action(op,key,arg) {
     if(op==='status')return status();
     if(op==='cancel'){cancel();return;}
     if(!Object.hasOwn(configs,key))throw new Error('Неизвестное облако');
     const remote=api(key,client(key)),src=sources[key];
-    if(op==='login'){
+    if(op==='login'||op==='confirmCode'){
+      let params,current;
+      if(op==='confirmCode'){
+        if(key!=='yandex'||!challenge||Date.now()>challenge.until||typeof arg!=='string'||!/^\d{7}$/.test(arg))
+          throw new Error('Запросите новый код Яндекса');
+        current=controller;
+        params={code:arg,code_verifier:challenge.verifier,grant_type:'authorization_code'};
+        challenge=null;
+      } else {
       cancel();
       if(!client(key).id)throw new Error('Для этого сервиса ещё не настроен вход.');
       if(!vault.isEncryptionAvailable() || (process.platform==='linux' && vault.getSelectedStorageBackend?.()==='basic_text'))throw new Error('Недоступно защищённое хранение системы');
-      const current=controller=new AbortController();
-      const params=await login(key,client(key).id,open,current.signal);
+        current=controller=new AbortController();
+        params=await login(key,client(key).id,open,current.signal);
+        if(current!==controller)throw new Error('Вход отменён');
+        if(key==='yandex'&&params.manual){
+          challenge={verifier:params.code_verifier,until:Date.now()+600000};
+          return {manual:true};
+        }
+      }
       const auth=await remote.token(params);
       if(current!==controller)throw new Error('Вход отменён');
       pending={key,auth,folders:new Map([['root',{key:remote.root,name:configs[key][0]}]])};

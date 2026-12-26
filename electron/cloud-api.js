@@ -10,11 +10,14 @@ const loopback = 'http://127.0.0.1:43829';
 const random = () => randomBytes(32).toString('base64url');
 function authorize(provider, id, open, signal) {
   const state = random(), verifier = random();
-  const callback = loopback + (provider === 'google' ? '/' : '/polka');
+  const callback = provider === 'yandex' ? 'https://oauth.yandex.ru/verification_code' : loopback + (provider === 'google' ? '/' : '/polka');
   const url = new URL(configs[provider][1]);
   url.search = new URLSearchParams({ response_type: 'code', client_id: id, redirect_uri: callback,
     state, code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     scope: configs[provider][3], ...({google:{access_type:'offline',prompt:'consent'},dropbox:{token_access_type:'offline'}}[provider] || {}) });
+  if(provider==='yandex') return open(url.href).then(()=>({
+    manual:true,code_verifier:verifier,grant_type:'authorization_code'
+  }));
   return new Promise((resolve,reject) => {
     const server = http.createServer((req,res) => {
       res.setHeader('Connection','close');

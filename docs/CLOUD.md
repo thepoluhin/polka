@@ -10,11 +10,13 @@
 
 | Сервис | Переменная | Адрес возврата | Права на чтение |
 | --- | --- | --- | --- |
-| [Яндекс Диск](https://yandex.ru/dev/id/doc/ru/codes/code-url) | `POLKA_YANDEX_CLIENT_ID` | `http://127.0.0.1:43829/polka` | `cloud_api:disk.read` |
+| [Яндекс Диск](https://yandex.ru/dev/id/doc/ru/codes/screen-code) | `POLKA_YANDEX_CLIENT_ID` | `https://oauth.yandex.ru/verification_code` | `cloud_api:disk.read` |
 | [Dropbox](https://developers.dropbox.com/oauth-guide) | `POLKA_DROPBOX_CLIENT_ID` | `http://127.0.0.1:43829/polka` | Full Dropbox, `files.metadata.read`, `files.content.read` |
 | [Google Drive](https://developers.google.com/identity/protocols/oauth2/native-app) | `POLKA_GOOGLE_CLIENT_ID` | `http://127.0.0.1:43829/` | Desktop app, Drive API, `https://www.googleapis.com/auth/drive.readonly` |
 
 Для настольного клиента Google при необходимости задайте `POLKA_GOOGLE_CLIENT_SECRET` в окружении. Не записывайте ключи и токены в репозиторий. До распространения нужно проверить адреса возврата, согласие на запрошенные права, обмен кода с PKCE и скачивание на реальных аккаунтах. Для Яндекса после истечения доступа может потребоваться повторный вход.
+
+Можно задать только публичные идентификаторы в файле `cloud-library/clients.json` профиля с ключами `yandex`, `google` и `dropbox`. Переменные окружения имеют приоритет. Для Яндекса выберите регистрацию «Для доступа к API или отладки». Семизначный код со страницы Яндекса пользователь вводит в Полке. Код не сохраняется.
 
 ## Данные и трафик
 

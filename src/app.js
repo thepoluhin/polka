@@ -530,12 +530,30 @@
         const b=button(!s.ready?'Вход пока не настроен':s.folder?'Войти и заменить папку':'Войти и выбрать папку',async current=>{
           msg.textContent='Завершите вход в браузере. Затем выберите папку здесь.';
           const dirs=await native.cloud('login',s.key);
+          if(current!==generation)return;
+          if(dirs.manual){
+            box.replaceChildren();
+            msg.textContent='Разрешите чтение Диска в браузере и введите семь цифр со страницы Яндекса. Код действует 10 минут.';
+            const input=document.createElement('input');
+            input.type='password';input.inputMode='numeric';input.autocomplete='off';
+            input.placeholder='Код Яндекса';input.setAttribute('aria-label',input.placeholder);
+            input.className='cloud-option';box.appendChild(input);
+            const submit=button('Подтвердить код',async n=>{
+              const code=input.value.replace(/\s/g,'');input.value='';input.disabled=true;
+              const folders=await native.cloud('confirmCode',s.key,code);
+              if(n===generation)browse(s.key,[{id:'root',name:s.label}],folders);
+            },true);
+            submit.disabled=true;
+            input.oninput=()=>{submit.disabled=!/^\d{7}$/.test(input.value.replace(/\s/g,''));};
+            input.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();submit.click();}};
+            button('К списку облаков',home);input.focus();return;
+          }
           if(current===generation)browse(s.key,[{id:'root',name:s.label}],dirs);
         });
         if(!s.ready){b.onclick=null;b.disabled=true;}
       }
     }
-    dialog.onclose=()=>{generation++;native.cloud('cancel').catch(()=>{});};
+    dialog.onclose=()=>{generation++;box.replaceChildren();native.cloud('cancel').catch(()=>{});};
     $('cloud-close').onclick=()=>dialog.close();
     $('cloud-open').innerHTML=cloudIcon;
     for(const b of [$('cloud-open'),$('cloud-empty')]){
