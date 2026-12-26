@@ -79,7 +79,7 @@ const html = src('index.html')
 fs.mkdirSync('dist/app', { recursive: true });
 fs.writeFileSync('dist/Полка.html', html);
 fs.writeFileSync('dist/app/index.html', html);
-for (const f of ['main.js', 'preload.js', 'package.json']) fs.copyFileSync(path.join('electron', f), path.join('dist/app', f));
+for (const f of ['main.js', 'preload.js', 'cloud.js', 'cloud-api.js', 'cloud-preview.js', 'package.json']) fs.copyFileSync(path.join('electron', f), path.join('dist/app', f));
 if (fs.existsSync('src/guide/guide.fb2')) fs.copyFileSync('src/guide/guide.fb2', 'dist/app/guide.fb2');
 if (fs.existsSync('build/icon.png')) fs.copyFileSync('build/icon.png', 'dist/app/icon.png');
 console.log('dist/Полка.html', (Buffer.byteLength(html) / 1024).toFixed(0) + ' KB');

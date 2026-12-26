@@ -5,6 +5,7 @@
   "description": "Полка — читалка FB2 и EPUB",
   "scripts": {
     "build": "node build.js",
+    "test:cloud": "node test/cloud.js",
     "test": "node test/review-regressions.js && node test/quote-card.js && node test/notebook-export.js && node test/persistence.js && node test/run.js && node test/reader-memory.js"
   },
   "keywords": [],

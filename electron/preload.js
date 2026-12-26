@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('shelf', {
+  cloud: call('cloud'),
   bootstrap: call('bootstrap'),
   pickFolder: call('pick-folder'),
   pickFile: call('pick-file'),

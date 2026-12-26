@@ -26,6 +26,7 @@
       <input id="search" type="search" placeholder="Название или автор" autocomplete="off">
     </div>
     <div class="lib-actions">
+      <button class="icon-btn" id="cloud-open" title="Облачные папки" aria-label="Облачные папки" hidden></button>
       <button class="icon-btn" id="btn-open-file" title="Открыть файл книги">
         <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 12v6M9 15h6"/></svg>
       </button>
@@ -73,6 +74,7 @@
       <h1>Ваша домашняя библиотека</h1>
       <p>Укажите папку, где лежат книги в&nbsp;форматах FB2 и&nbsp;EPUB.<br>Полка найдёт их&nbsp;все, включая вложенные папки, и&nbsp;запомнит, где вы&nbsp;остановились.</p>
       <button class="primary-btn" id="btn-folder-empty">Выбрать папку с книгами</button>
+      <button class="link-btn" id="cloud-empty" hidden>Подключить облачную папку</button>
       <button class="link-btn" id="btn-open-file-empty">или открыть отдельный файл</button>
     </section>
 
@@ -332,6 +334,12 @@
   <p class="reader-choice-error" id="external-book-error" role="alert" hidden></p>
 </dialog>
 <div class="popover ctx-menu" id="pad-list-menu" hidden></div>
+<dialog class="reader-choice" id="cloud-dialog" aria-labelledby="cloud-title">
+  <h2 id="cloud-title">Облачные папки</h2>
+  <p id="cloud-message" role="status"></p>
+  <div id="cloud-list"></div>
+  <button id="cloud-close" class="link-btn">Закрыть</button>
+</dialog>
 <dialog class="reader-choice" id="notebook-link-dialog" aria-labelledby="notebook-link-heading">
   <form id="notebook-link-form">
     <h2 id="notebook-link-heading">Название ссылки</h2>
