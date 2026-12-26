@@ -65,6 +65,19 @@ async function transport(){
 }
 (async()=>{
   await transport();
+  if(process.platform==='win32'){
+    const temp=path.join(dir,'google-import');
+    fs.mkdirSync(temp);
+    const incoming=path.join(temp,'google-desktop.json');
+    const installed={client_id:'demo.apps.googleusercontent.com',project_id:'polka-reader',client_secret:'test-only'};
+    fs.writeFileSync(incoming,JSON.stringify({installed}));
+    fs.writeFileSync(path.join(temp,'clients.json'),JSON.stringify({dropbox:'mock'}));
+    const imported=library({dir:temp,env:{},vault});
+    assert.deepEqual((await imported('status')).map(s=>s.ready),[false,true,true]);
+    assert.equal(fs.existsSync(incoming),false);
+    assert.ok(!fs.readFileSync(path.join(temp,'clients.json'),'utf8').includes('test-only'));
+    assert.equal((await library({dir:temp,env:{},vault})('status'))[2].ready,true);
+  }
   let action=library(options);
   assert.deepEqual(await action('login','yandex'),{manual:true});
   await action('cancel');

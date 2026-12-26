@@ -9,7 +9,28 @@ function library({dir,vault,open,env=process.env,api=providerApi,login=authorize
   let sources=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{};
   let pending,controller,challenge,budget=8*1024*1024;
   const clientFile=path.join(dir,'clients.json');
-  const local=fs.existsSync(clientFile)?JSON.parse(fs.readFileSync(clientFile,'utf8')):{};
+  let local={};
+  try { if(fs.existsSync(clientFile)) local=JSON.parse(fs.readFileSync(clientFile,'utf8'))||{}; }
+  catch { /* Ошибка локальных настроек не должна мешать чтению скачанных книг. */ }
+  // Однократный импорт файла Desktop app, явно помещённого в профиль Полки.
+  const incoming=path.join(dir,'google-desktop.json');
+  if(fs.existsSync(incoming)&&!local.google&&vault?.isEncryptionAvailable()&&process.platform==='win32'){
+    const tmp=clientFile+'.'+randomUUID();
+    try {
+      const g=JSON.parse(fs.readFileSync(incoming,'utf8')).installed;
+      if(g?.project_id==='polka-reader'&&/^[\w-]+\.apps\.googleusercontent\.com$/.test(g.client_id)&&
+          typeof g.client_secret==='string'&&g.client_secret){
+        const encrypted=vault.encryptString(g.client_secret);
+        if(vault.decryptString(encrypted)!==g.client_secret)throw new Error('Ошибка шифрования');
+        const next={...local,google:g.client_id,googleProtected:encrypted.toString('base64')};
+        fs.writeFileSync(tmp,JSON.stringify(next),{mode:0o600});
+        fs.renameSync(tmp,clientFile);
+        local=next;
+        fs.unlinkSync(incoming);
+      }
+    } catch { /* Если импорт не удался, файл остаётся для повторной попытки. */ }
+    finally { fs.rmSync(tmp,{force:true}); }
+  }
   const downloads=new Map(), failures=new Map();
   function commit(next) {
     fs.mkdirSync(dir,{recursive:true});
@@ -29,7 +50,14 @@ function library({dir,vault,open,env=process.env,api=providerApi,login=authorize
     }};
   }
   function client(key){
-    return {id:env['POLKA_'+key.toUpperCase()+'_CLIENT_ID']||local[key],secret:env.POLKA_GOOGLE_CLIENT_SECRET};
+    const override=env['POLKA_'+key.toUpperCase()+'_CLIENT_ID'];
+    const id=override||local[key];
+    if(key!=='google')return {id};
+    if(!override&&local.googleProtected){
+      try { return {id,secret:vault.decryptString(Buffer.from(local.googleProtected,'base64'))}; }
+      catch { return {}; }
+    }
+    return {id,secret:env.POLKA_GOOGLE_CLIENT_SECRET};
   }
   const cache=item=>path.join(dir,hash(item.id+'|'+item.version+'|'+item.size)+'.book');
   const offline=item=>fs.statSync(cache(item),{throwIfNoEntry:false})?.size===item.size;
@@ -70,9 +98,9 @@ function library({dir,vault,open,env=process.env,api=providerApi,login=authorize
         params={code:arg,code_verifier:challenge.verifier,grant_type:'authorization_code'};
         challenge=null;
       } else {
-      cancel();
-      if(!client(key).id)throw new Error('Для этого сервиса ещё не настроен вход.');
-      if(!vault.isEncryptionAvailable() || (process.platform==='linux' && vault.getSelectedStorageBackend?.()==='basic_text'))throw new Error('Недоступно защищённое хранение системы');
+        cancel();
+        if(!client(key).id)throw new Error('Для этого сервиса ещё не настроен вход.');
+        if(!vault.isEncryptionAvailable() || (process.platform==='linux' && vault.getSelectedStorageBackend?.()==='basic_text'))throw new Error('Недоступно защищённое хранение системы');
         current=controller=new AbortController();
         params=await login(key,client(key).id,open,current.signal);
         if(current!==controller)throw new Error('Вход отменён');
