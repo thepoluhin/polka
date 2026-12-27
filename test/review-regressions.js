@@ -184,9 +184,16 @@ async function run() {
     }, id);
     await page.reload();
     await page.waitForFunction(() => window.__polka?.L.entries.length === 3 && !window.__polka.L.scanning);
-    await page.evaluate((id) => {
+    await page.evaluate(async (id) => {
       const app = window.__polka;
-      return app.openEntry(app.L.entries.find((e) => e.id === id));
+      // Пока загружается шрифт, переход в другую главу заменяет первую отрисовку.
+      const load = document.fonts.load.bind(document.fonts);
+      document.fonts.load = async (...args) => {
+        document.fonts.load = load;
+        await app.goTo(1, { page: 0 });
+        return load(...args);
+      };
+      await app.openEntry(app.L.entries.find((e) => e.id === id));
     }, id);
     for (let i = 0; i < 100 && !notes.get(note).includes('[!quote]'); i++) await delay(50);
     assert.equal((notes.get(note).match(/\[!quote\]/g) || []).length, 1);

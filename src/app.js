@@ -1189,6 +1189,8 @@
       flow.lang = book.lang || 'ru';
       buildToc();
       soundWarm();
+      // Новая отрисовка во время загрузки шрифта не должна отменять повторную запись в дневник.
+      if (!filePreview && window.__migrateQuotes) window.__migrateQuotes().catch((err) => console.warn(err));
       const renderToken = R.renderToken;
       if (document.fonts && document.fonts.load) await document.fonts.load(S.size + 'px "' + S.font + '"').catch(() => {});
       if (R.book !== book || R.renderToken !== renderToken) return;
@@ -1208,7 +1210,6 @@
       }
       showUi(true);
       hideUiSoon();
-      if (!filePreview && window.__migrateQuotes) window.__migrateQuotes().catch((err) => console.warn(err));
     } catch (err) {
       if (R.opening !== opening) return;
       console.error(err);
