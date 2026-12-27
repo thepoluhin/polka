@@ -25,8 +25,8 @@ const src = (f) => fs.readFileSync(path.join(__dirname, 'src', f), 'utf8');
 const fflate = fs.readFileSync(path.join(__dirname, 'node_modules/fflate/umd/index.js'), 'utf8');
 const BUILD_DATE = new Date().toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) + ' UTC';
 // скрипты программы; CSP разрешает выполнять только их (по sha256-отпечаткам) — код из книг не запустится
-// «Старый том» — встраиваем выбранный WAV без повторного сжатия.
-const pageSound = fs.readFileSync(path.join(__dirname, 'src/sounds/old-volume.wav'));
+// «Плавное скольжение» — встраиваем выбранный WAV без перекодирования.
+const pageSound = fs.readFileSync(path.join(__dirname, 'src/sounds/glide.wav'));
 const SOUNDS = 'window.POLKA_SOUNDS = ' + JSON.stringify([pageSound.toString('base64')]) + ';';
 const quoteBackground = src('quote-card-background.svg');
 const base64 = (value) => Buffer.from(value).toString('base64');

@@ -2118,7 +2118,7 @@
   }
 
   // ---------- звук листания ----------
-  // «Старый том» — один и тот же звук сгиба и касания листа для всех анимаций.
+  // «Плавное скольжение» — одна запись в исходном темпе для всех анимаций.
   const SND = { ctx: null, bufs: null, loading: null };
   function soundWarm() {
     if (SND.ctx || !window.POLKA_SOUNDS || S.sound === 'off') return;
