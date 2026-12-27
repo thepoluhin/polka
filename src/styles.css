@@ -1505,3 +1505,14 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; b
 .tp-colors { flex-basis: 100%; display: flex; gap: 8px; padding: 6px 8px 9px; }
 .tp-colors button { width: 19px; height: 19px; border-radius: 50%; background: var(--tag-swatch); }
 .tp-colors button[aria-pressed="true"] { outline: 1px solid currentColor; outline-offset: 2px; }
+
+/* Облачная библиотека */
+#cloud-dialog { width: 420px; max-height: 88vh; padding: 24px; overflow: auto; }
+#cloud-dialog h2 { font-size: 20px; margin: 0 0 12px; }
+#cloud-message { color: var(--muted); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+#cloud-list { display: grid; gap: 6px; margin: 14px 0; }
+#cloud-list strong { margin-top: 10px; overflow-wrap: anywhere; }
+.cloud-option { text-align: left; background: var(--panel-2); border-radius: 8px; padding: 9px 12px; overflow-wrap: anywhere; }
+.cloud-option:hover:enabled { color: var(--accent-ink); }
+.cloud-option:disabled { opacity: .72; cursor: default; }
+.cloud-mark { position: absolute; bottom: 7px; right: 7px; z-index: 4; background: var(--panel); color: var(--fg); width: 28px; height: 25px; display: grid; place-items: center; border-radius: 8px; box-shadow: 0 1px 4px #0003; pointer-events: none; }

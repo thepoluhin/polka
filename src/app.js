@@ -148,7 +148,9 @@
       if (this.kind === 'native') {
         // первый запуск 1.8: сообщить программе уже выбранные раньше папки (дальше доступ только к ним)
         if (native.bootstrap) { try { await native.bootstrap({ folder: LS.get('folder', ''), quotesDir: S.quotesDir || '', extra: LS.get('extra', []) }); } catch (e) { /* ок */ } }
-        return LS.get('folder', '') ? 'ok' : 'none';
+        if (LS.get('folder', '')) return 'ok';
+        const sources = native.cloud ? await native.cloud('status').catch(() => []) : [];
+        return sources.some(source => source.folder) ? 'ok' : 'none';
       }
       if (this.kind === 'fsa') {
         try { this.handle = await DB.get('kv', 'dir'); } catch (e) { this.handle = null; }
@@ -183,7 +185,7 @@
     async list() {
       let out = [];
       if (this.kind === 'native') {
-        const res = await native.scan(LS.get('folder', ''));
+        const res = LS.get('folder','') ? await native.scan(LS.get('folder', '')) : [];
         const files = Array.isArray(res) ? res : (res.files || []);
         this.missing = !Array.isArray(res) && (res.missing || res.denied);
         out = files.map((f) => ({ name: f.name, size: f.size, mtime: f.mtime, path: f.path }));
@@ -223,10 +225,15 @@
       if (!this.missing && paths.size) {
         DB.put('kv', Array.from(cache).filter(([p]) => paths.has(p)), 'bookHashes').catch(console.warn);
       }
-      migrateBookKeys(out);
+      if(out.length) migrateBookKeys(out);
+      if(native?.cloud){
+        const sources=await native.cloud('status').catch(()=>{toast('Список облачных книг недоступен');return [];});
+        for(const s of sources)out.push(...s.books);
+      }
       return [...new Map(out.filter((e) => e.id).map((e) => [e.id, e])).values()];
     },
     async read(e) {
+      if(e.cloud)return readCloud(e);
       if (e.bytes) return e.bytes;
       if (e.builtin) return new Uint8Array(await native.guideRead());
       if (e.path) return new Uint8Array(await native.read(e.path));
@@ -256,7 +263,7 @@
     const aliases = LS.get('bookAliases', {});
     const groups = new Map();
     for (const e of entries) {
-      if (e.builtin) continue;
+      if (e.builtin || e.cloud) continue;
       const key = legacyBookKey(e);
       if (!groups.has(key)) groups.set(key, new Set());
       groups.get(key).add(e.id || null);
@@ -407,6 +414,166 @@
     return m;
   }
 
+  const cloudIcon = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 18a4 4 0 0 1-1-7.9 7 7 0 0 1 13.6-.9A4.5 4.5 0 0 1 18 18Z"/></svg>';
+  const cloudMark = e => e.cloud && !e.offline ? '<span class="cloud-mark" role="img" aria-label="В облаке. Скачается при открытии" title="Скачается при открытии">'+cloudIcon+'</span>' : '';
+  const remoteArg = e => ({id:e.id,version:e.version});
+  async function cloudMeta(e,bytes) {
+    const previous=L.metas[e.id];
+    let raw={};
+    try {
+      if(!bytes){
+        const part=await native.cloud('preview',e.cloud,remoteArg(e));
+        if(part.files?.length) {
+          const files=Object.create(null);
+          for(const [name,data] of part.files) files[name]=new Uint8Array(data);
+          raw=BookParser.meta(e.name,fflate.zipSync(files,{level:0}));
+        } else if(part.head) {
+          const head=new Uint8Array(part.head),tail=new Uint8Array(part.tail||[]);
+          const chunk=new Uint8Array(head.length+tail.length+1);
+          chunk.set(head);chunk[head.length]=10;chunk.set(tail,head.length+1);
+          raw=BookParser.meta('preview.fb2',chunk);
+        }
+      } else raw=BookParser.meta(e.name,bytes);
+    } catch { /* Временная карточка остаётся доступной до скачивания. */ }
+    const cover=raw.coverBytes ? await makeThumb(raw.coverBytes,raw.coverType) : null;
+    if(!bytes && e.offline) return;
+    const m={id:e.id,title:raw.title||e.name.replace(BOOK_RE,''),authors:raw.authors||[],cover,
+      format:raw.format||(/epub$/i.test(e.name)?'epub':'fb2'),series:raw.series||'',lang:raw.lang||'',
+      added:previous?.added||Date.now(),mv:2,cloudVersion:e.version,partial:!bytes,retry:!bytes && !raw.title && !cover};
+    m.annot=htmlToText(raw.annotation,700);
+    m.color=(cover && await colorOfDataUrl(cover))||genColor(m.title);
+    if(!bytes && e.offline) return;
+    L.metas[e.id]=m;
+    if(bytes||raw.title||cover) await DB.put('meta',m).catch(()=>{});
+  }
+  async function readCloud(e) {
+    if(!e.offline)toast('Скачиваю книгу для чтения без сети…',3000);
+    const bytes=new Uint8Array(await native.cloud('read',e.cloud,remoteArg(e)));
+    if(!e.offline)toast('Книга доступна без сети');
+    e.offline=true;
+    if(!L.metas[e.id]||L.metas[e.id].partial||L.metas[e.id].cloudVersion!==e.version)await cloudMeta(e,bytes);
+    if(reader.hidden) renderLibrary();
+    return bytes;
+  }
+  let previewGeneration=0;
+  async function previewCloud() {
+    const gen=++previewGeneration;
+    let updated=0;
+    for(const e of L.entries){
+      if(!e.cloud || L.metas[e.id] && !(e.offline && L.metas[e.id].partial))continue;
+      if(gen!==previewGeneration)return;
+      try { if(e.offline) await cloudMeta(e,new Uint8Array(await native.cloud('cached',e.cloud,remoteArg(e))));
+        else await cloudMeta(e); } catch { continue; }
+      if(++updated%6===0 && reader.hidden && $('ctx-menu').hidden) renderLibrary();
+      await sleep(35);
+    }
+    if(updated && reader.hidden && gen===previewGeneration && $('ctx-menu').hidden)renderLibrary();
+  }
+
+  if(native?.cloud){
+    const dialog=$('cloud-dialog'),box=$('cloud-list'),msg=$('cloud-message');
+    let generation=0;
+    function button(text,fn,primary=false){
+      const b=document.createElement('button'); b.type='button';b.textContent=text;
+      b.className=primary?'primary-btn':'cloud-option';
+      b.onclick=async()=>{
+        const current=++generation;
+        box.querySelectorAll('button').forEach(el=>el.disabled=true);
+        msg.textContent='Подождите…';
+        try{await fn(current);}catch(err){
+          if(current!==generation)return;
+          msg.textContent=err.message.replace(/^Error invoking remote method .*?Error: /,'');
+          box.replaceChildren();button('К списку облаков',home);
+        }
+      };
+      box.appendChild(b);return b;
+    }
+    async function apply(op,key,arg){
+      msg.textContent='Обновляю список книг…';
+      await native.cloud(op,key,arg);
+      for(const e of L.entries) if(e.cloud===key && !e.offline && L.metas[e.id]?.retry) delete L.metas[e.id];
+      dialog.close();
+      while(L.scanning)await sleep(50);
+      SH.tab='later';SH.page=0;
+      await scan();
+      if(op!=='disconnect')toast('Список обновлён. Новые книги на полке «Отложенные».');
+    }
+    function browse(key,stack,children){
+      box.replaceChildren();
+      msg.textContent=stack.map(x=>x.name).join(' / ');
+      button('Подключить эту папку с подпапками',()=>apply('choose',key,stack.at(-1).id),true);
+      if(stack.length>1)button('← На уровень выше',async n=>{
+        const up=stack.slice(0,-1),dirs=await native.cloud('browse',key,up.at(-1).id);
+        if(n===generation)browse(key,up,dirs);
+      });
+      for(const dir of children.sort((a,b)=>a.name.localeCompare(b.name,'ru')))button(dir.name,async n=>{
+        const dirs=await native.cloud('browse',key,dir.id);
+        if(n===generation)browse(key,[...stack,dir],dirs);
+      });
+      button('К списку облаков',home);
+    }
+    async function home(n){
+      await native.cloud('cancel');
+      const sources=await native.cloud('status');
+      if(n!==generation)return;
+      box.replaceChildren();
+      msg.textContent='Вход откроется в браузере. Доступ на чтение распространяется на весь диск. На полку попадут книги из выбранной папки и подпапок. Для описания нужны фрагменты файлов, для чтения — вся книга. Чтобы увидеть изменения, нажмите «Обновить список».';
+      if(!sources.some(s=>s.ready)) {
+        msg.textContent='Прямой вход не настроен. Если на компьютере есть папка облачного диска, сделайте книги доступными без интернета и выберите её как папку библиотеки.';
+        button('Выбрать папку на компьютере',()=>{dialog.close();$('btn-folder-empty').click();},true);
+      }
+      for(const s of sources){
+        if(!s.ready&&!s.folder)continue;
+        const label=document.createElement('strong');label.textContent=s.label+(s.key==='yandex'?'':' · ограниченный доступ')+(s.folder?' · '+s.folder+' ('+s.books.length+')':'');
+        box.appendChild(label);
+        if(s.folder){
+          if(s.ready)button('Обновить список',()=>apply('refresh',s.key));
+          button('Отключить',()=>{box.replaceChildren();msg.textContent='Книги этой папки исчезнут с полок. Записи и скачанные файлы останутся на компьютере. Доступ можно отозвать у провайдера.';
+            button('Отключить '+s.label,()=>apply('disconnect',s.key),true);button('Отмена',home);});
+        }
+        if(!s.ready)continue;
+        button(s.folder?'Войти и заменить папку':'Войти и выбрать папку',async current=>{
+          msg.textContent='Завершите вход в браузере. Затем выберите папку здесь.';
+          const dirs=await native.cloud('login',s.key);
+          if(current!==generation)return;
+          if(dirs.manual){
+            box.replaceChildren();
+            const prompt='Введите код целиком со страницы Яндекса. Код действует 10 минут.';
+            msg.textContent=prompt;
+            const input=document.createElement('input');
+            input.type='password';input.autocomplete='off';
+            input.placeholder='Код Яндекса';input.setAttribute('aria-label',input.placeholder);
+            input.className='cloud-option';box.appendChild(input);
+            const readCode=()=>input.value.replace(/[\s\u200b\u200e\u200f]/g,'');
+            const submit=button('Подтвердить код',async n=>{
+              const code=readCode();input.value='';input.disabled=true;
+              const folders=await native.cloud('confirmCode',s.key,code);
+              if(n===generation)browse(s.key,[{id:'root',name:s.label}],folders);
+            },true);
+            submit.disabled=true;
+            input.oninput=()=>{
+              const code=readCode();
+              submit.disabled=!/^[a-zA-Z0-9._~-]{1,512}$/.test(code);
+              msg.textContent=code&&submit.disabled?'Проверьте ввод. Вставьте только код со страницы Яндекса, без адреса страницы.':prompt;
+            };
+            input.onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing){ev.preventDefault();submit.click();}};
+            button('К списку облаков',home);input.focus();return;
+          }
+          if(current===generation)browse(s.key,[{id:'root',name:s.label}],dirs);
+        });
+      }
+    }
+    dialog.onclose=()=>{generation++;box.replaceChildren();native.cloud('cancel').catch(()=>{});};
+    $('cloud-close').onclick=()=>dialog.close();
+    $('cloud-open').innerHTML=cloudIcon;
+    for(const b of [$('cloud-open'),$('cloud-empty')]){
+      b.hidden=false;b.onclick=()=>{
+        box.replaceChildren();msg.textContent='Открываю настройки…';dialog.showModal();
+        home(++generation).catch(()=>msg.textContent='Не удалось открыть настройки облака.');
+      };
+    }
+  }
+
   async function loadLibrary() {
     const state = await Src.restore();
     $('folder-name').textContent = Src.folderName() || 'Выбрать папку';
@@ -433,17 +600,18 @@
       const [metas, list] = await Promise.all([L.metasLoaded ? null : DB.all('meta').catch(() => null), Src.list()]);
       if (metas) { for (const m of metas) if (!L.metas[m.id]) L.metas[m.id] = m; L.metasLoaded = true; }
       L.entries = list;
+      for(const e of list)if(e.cloud && L.metas[e.id]?.cloudVersion!==e.version)delete L.metas[e.id];
       // путеводитель обновляется вместе с программой — обложку и название перечитываем
       const g = L.entries.find((e) => e.builtin);
       if (g && L.metas[GUIDE_ID] && L.metas[GUIDE_ID].gsize !== g.size) delete L.metas[GUIDE_ID];
-      if (Src.missing) {
+      if (Src.missing && !list.some(e=>e.cloud)) {
         // папки нет (отключён диск, флешка, сеть) — не путаем это с «новой установкой»
         L.scanning = false; st.hidden = true;
         showFolderMissing();
         return;
       }
       renderLibrary();
-      const todo = L.entries.filter((e) => !L.metas[e.id]);
+      const todo = L.entries.filter((e) => !e.cloud && !L.metas[e.id]);
       let done = 0, last = Date.now();
       for (const e of todo) {
         st.innerHTML = 'Добавляю книги: ' + (done + 1) + ' из ' + todo.length + ' <div class="bar"><i style="width:' + Math.round(done / todo.length * 100) + '%"></i></div>';
@@ -459,6 +627,7 @@
     L.scanning = false;
     renderLibrary();
     upgradeMetas();
+    if(native?.cloud)previewCloud().catch(console.warn);
     if (quiet && before.size) { const n = L.entries.filter((e) => !before.has(e.id) && !e.builtin).length; if (n) toast('В папке ' + plural(n, 'появилась', 'появились', 'появилось') + ' ' + n + ' ' + plural(n, 'новая книга', 'новые книги', 'новых книг')); }
   }
   // книги, добавленные до 1.13: тихо дочитываем описание и цвет корешка
@@ -469,7 +638,7 @@
     try {
       for (const e of L.entries.slice()) {
         const m = L.metas[e.id];
-        if (!m || (m.mv || 0) >= 2) continue;
+        if (e.cloud || !m || (m.mv || 0) >= 2) continue;
         if (m.broken) { m.mv = 2; m.color = genColor(m.title || e.name); DB.put('meta', m).catch(() => {}); continue; }
         try { const bytes = await Src.read(e); await metaExtras(m, BookParser.meta(e.name, bytes), bytes, e); }
         catch (err) { m.mv = 2; m.color = m.color || genColor(m.title || e.name); }
@@ -742,7 +911,7 @@
       ? '<div class="hb-pad">' + notebookCover(true) + '<button type="button" class="hb-pad-action" data-open-pad="' + esc(b.e.id) + '" aria-label="Открыть блокнот">Открыть</button></div>'
       : '<div class="hb-pad hb-pad-empty"><span class="hb-pad-cover">Нет блокнота</span></div>';
     return '<div class="hb' + (size === 1 ? ' big' : '') + '" data-id="' + esc(b.e.id) + '">' +
-      '<div class="hb-book"><div class="hb-cover">' + coverHtml(b.m, b.e.name, stickers(b.e.id) + coverBookmark(b.e.id)) + '</div>' +
+      '<div class="hb-book"><div class="hb-cover">' + coverHtml(b.m, b.e.name, cloudMark(b.e) + stickers(b.e.id) + coverBookmark(b.e.id)) + '</div>' +
       '<button type="button" class="hb-go" title="Продолжить чтение"><i style="width:' + Math.max(pct, 2) + '%"></i><b>Продолжить</b><em>' + pct + '%</em></button></div>' +
       '<div class="hb-t">' + esc(b.title) + '</div>' +
       '<div class="hb-a">' + (b.author ? '<span>Автор</span> ' + esc(b.author) : '') + '</div>' +
@@ -850,7 +1019,7 @@
       if (st === 'reading') metaLine = '<div class="progress"><i style="width:' + (p.pct * 100).toFixed(1) + '%"></i></div><span>' + Math.round(p.pct * 100) + '%</span>';
       else if (rating) metaLine = '<span class="book-stars-static" role="img" aria-label="Оценка ' + rating + ' из 5">' + '★'.repeat(rating) + '☆'.repeat(5 - rating) + '</span>';
       else if (st === 'done' && (q || !by[SH.tab])) metaLine = '<span class="done">Прочитано</span>';
-      const bookmark = coverBookmark(b.e.id);
+      const bookmark = cloudMark(b.e) + coverBookmark(b.e.id);
       if (mode === 'list') {
         const bl = bookBlurb(b, p);
         const text = bl ? '<div class="br-text' + (bl.serif ? ' br-snip' : '') + '"><span class="br-label">' + bl.kind + ' · </span>' + esc(bl.text) + '</div>' : '';
@@ -900,6 +1069,8 @@
   function bookMenu(id, x, y) {
     const st = bookStatus(progress()[id]);
     let h = '';
+    const remote=L.entries.find(e=>e.id===id && e.cloud && !e.offline);
+    if(remote)h+='<button data-act="cloud-detail" data-book="'+esc(id)+'">Уточнить данные…</button>';
     if (st !== 'later') h += '<button data-act="later" data-book="' + esc(id) + '">Отложить</button>';
     if (st !== 'done') h += '<button data-act="done" data-book="' + esc(id) + '">Прочитано</button>';
     if (id === GUIDE_ID) h += '<button data-act="hideguide">Убрать с полки</button>';
@@ -927,6 +1098,13 @@
   }
   function shelfAct(el) {
     const act = el.dataset.act, list = shelves();
+    if(act==='cloud-detail'){
+      closeCtx();
+      const entry=L.entries.find(e=>e.id===el.dataset.book && e.cloud);
+      if(entry && confirm('Для уточнения данных «Полка» скачает всю книгу «'+entry.name+'» ('+Math.ceil(entry.size/1024)+' КБ) и сохранит её для чтения без сети. Продолжить?'))
+        readCloud(entry).catch(()=>toast('Не удалось скачать книгу. Проверьте подключение и обновите список.'));
+      return;
+    }
     if (act === 'open-bookmark') {
       const id = el.dataset.book, mark = bookmarksFor(id)[Number(el.dataset.index)];
       closeCtx();
@@ -1011,6 +1189,8 @@
       flow.lang = book.lang || 'ru';
       buildToc();
       soundWarm();
+      // Новая отрисовка во время загрузки шрифта не должна отменять повторную запись в дневник.
+      if (!filePreview && window.__migrateQuotes) window.__migrateQuotes().catch((err) => console.warn(err));
       const renderToken = R.renderToken;
       if (document.fonts && document.fonts.load) await document.fonts.load(S.size + 'px "' + S.font + '"').catch(() => {});
       if (R.book !== book || R.renderToken !== renderToken) return;
@@ -1030,7 +1210,6 @@
       }
       showUi(true);
       hideUiSoon();
-      if (!filePreview && window.__migrateQuotes) window.__migrateQuotes().catch((err) => console.warn(err));
     } catch (err) {
       if (R.opening !== opening) return;
       console.error(err);
@@ -1950,7 +2129,7 @@
   }
 
   // ---------- звук листания ----------
-  // «Старый том» — один и тот же звук сгиба и касания листа для всех анимаций.
+  // «Плавное скольжение» — одна запись в исходном темпе для всех анимаций.
   const SND = { ctx: null, bufs: null, loading: null };
   function soundWarm() {
     if (SND.ctx || !window.POLKA_SOUNDS || S.sound === 'off') return;

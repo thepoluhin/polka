@@ -89,6 +89,17 @@ function handle(ch, fn) {
   });
 }
 
+let cloud;
+handle('cloud', async (e, ...args) => {
+  if (e.senderFrame !== win.webContents.mainFrame) throw new Error('Нет доступа');
+  try {
+    cloud ||= require('./cloud')({dir:path.join(app.getPath('userData'),'cloud-library'),vault:require('electron').safeStorage,open:url=>shell.openExternal(url)});
+    return await cloud(...args);
+  } catch (error) {
+    throw new Error(/^[А-ЯЁ]/.test(error.message) ? error.message : 'Не удалось подключиться. Проверьте сеть и повторите вход.');
+  }
+});
+app.on('before-quit', () => { if (cloud) cloud('cancel'); });
 let pendingFile = fileFromArgs(process.argv);
 let pendingUrl = urlFromArgs(process.argv);
 
