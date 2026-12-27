@@ -9,6 +9,12 @@ dist/
 *.log
 *.tmp
 *.polka-tmp
+cloud-library/
+clients.json
+google-desktop.json
+client_secret*.json
+.env
+.env.*
 npm-debug.log*
 
 # снимки и данные, которые оставляют автотесты в тестовой библиотеке

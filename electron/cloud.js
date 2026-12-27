@@ -3,6 +3,8 @@ const fs=require('node:fs'),path=require('node:path');
 const {createHash,randomUUID}=require('node:crypto');
 const {configs,providerApi,authorize}=require('./cloud-api');
 const preview=require('./cloud-preview');
+// Публичный идентификатор настольного приложения. Вход через PKCE без секрета.
+const yandexClientId='2a776ec47f7841a3b178d1fc07b71ef0';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 function library({dir,vault,open,env=process.env,api=providerApi,login=authorize}) {
   const file=path.join(dir,'sources.json');
@@ -51,7 +53,7 @@ function library({dir,vault,open,env=process.env,api=providerApi,login=authorize
   }
   function client(key){
     const override=env['POLKA_'+key.toUpperCase()+'_CLIENT_ID'];
-    const id=override||local[key];
+    const id=override||local[key]||(key==='yandex'?yandexClientId:undefined);
     if(key!=='google')return {id};
     if(!override&&local.googleProtected){
       try { return {id,secret:vault.decryptString(Buffer.from(local.googleProtected,'base64'))}; }
@@ -92,7 +94,7 @@ function library({dir,vault,open,env=process.env,api=providerApi,login=authorize
     if(op==='login'||op==='confirmCode'){
       let params,current;
       if(op==='confirmCode'){
-        if(key!=='yandex'||!challenge||Date.now()>challenge.until||typeof arg!=='string'||!/^\d{7}$/.test(arg))
+        if(key!=='yandex'||!challenge||Date.now()>challenge.until||typeof arg!=='string'||!/^[a-zA-Z0-9._~-]{1,512}$/.test(arg))
           throw new Error('Запросите новый код Яндекса');
         current=controller;
         params={code:arg,code_verifier:challenge.verifier,grant_type:'authorization_code'};

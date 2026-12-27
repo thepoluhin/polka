@@ -517,40 +517,50 @@
       const sources=await native.cloud('status');
       if(n!==generation)return;
       box.replaceChildren();
-      msg.textContent='Вход откроется в браузере. Доступ только для чтения ко всему диску. На полке появятся книги из выбранной папки и подпапок. Для описания читаются части файлов. Целиком книга скачивается при открытии.';
-      if(!sources.some(s=>s.ready)) msg.textContent='В этой сборке ещё не заданы идентификаторы приложений. Локальная библиотека доступна без входа.';
+      msg.textContent='Вход откроется в браузере. Доступ на чтение распространяется на весь диск. На полку попадут книги из выбранной папки и подпапок. Для описания нужны фрагменты файлов, для чтения — вся книга. Чтобы увидеть изменения, нажмите «Обновить список».';
+      if(!sources.some(s=>s.ready)) {
+        msg.textContent='Прямой вход не настроен. Если на компьютере есть папка облачного диска, сделайте книги доступными без интернета и выберите её как папку библиотеки.';
+        button('Выбрать папку на компьютере',()=>{dialog.close();$('btn-folder-empty').click();},true);
+      }
       for(const s of sources){
-        const label=document.createElement('strong');label.textContent=s.label+(s.folder?' · '+s.folder+' ('+s.books.length+')':'');
+        if(!s.ready&&!s.folder)continue;
+        const label=document.createElement('strong');label.textContent=s.label+(s.key==='yandex'?'':' · ограниченный доступ')+(s.folder?' · '+s.folder+' ('+s.books.length+')':'');
         box.appendChild(label);
         if(s.folder){
-          button('Обновить список',()=>apply('refresh',s.key));
+          if(s.ready)button('Обновить список',()=>apply('refresh',s.key));
           button('Отключить',()=>{box.replaceChildren();msg.textContent='Книги этой папки исчезнут с полок. Записи и скачанные файлы останутся на компьютере. Доступ можно отозвать у провайдера.';
             button('Отключить '+s.label,()=>apply('disconnect',s.key),true);button('Отмена',home);});
         }
-        const b=button(!s.ready?'Вход пока не настроен':s.folder?'Войти и заменить папку':'Войти и выбрать папку',async current=>{
+        if(!s.ready)continue;
+        button(s.folder?'Войти и заменить папку':'Войти и выбрать папку',async current=>{
           msg.textContent='Завершите вход в браузере. Затем выберите папку здесь.';
           const dirs=await native.cloud('login',s.key);
           if(current!==generation)return;
           if(dirs.manual){
             box.replaceChildren();
-            msg.textContent='Разрешите чтение Диска в браузере и введите семь цифр со страницы Яндекса. Код действует 10 минут.';
+            const prompt='Введите код целиком со страницы Яндекса. Код действует 10 минут.';
+            msg.textContent=prompt;
             const input=document.createElement('input');
-            input.type='password';input.inputMode='numeric';input.autocomplete='off';
+            input.type='password';input.autocomplete='off';
             input.placeholder='Код Яндекса';input.setAttribute('aria-label',input.placeholder);
             input.className='cloud-option';box.appendChild(input);
+            const readCode=()=>input.value.replace(/[\s\u200b\u200e\u200f]/g,'');
             const submit=button('Подтвердить код',async n=>{
-              const code=input.value.replace(/\s/g,'');input.value='';input.disabled=true;
+              const code=readCode();input.value='';input.disabled=true;
               const folders=await native.cloud('confirmCode',s.key,code);
               if(n===generation)browse(s.key,[{id:'root',name:s.label}],folders);
             },true);
             submit.disabled=true;
-            input.oninput=()=>{submit.disabled=!/^\d{7}$/.test(input.value.replace(/\s/g,''));};
-            input.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();submit.click();}};
+            input.oninput=()=>{
+              const code=readCode();
+              submit.disabled=!/^[a-zA-Z0-9._~-]{1,512}$/.test(code);
+              msg.textContent=code&&submit.disabled?'Проверьте ввод. Вставьте только код со страницы Яндекса, без адреса страницы.':prompt;
+            };
+            input.onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing){ev.preventDefault();submit.click();}};
             button('К списку облаков',home);input.focus();return;
           }
           if(current===generation)browse(s.key,[{id:'root',name:s.label}],dirs);
         });
-        if(!s.ready){b.onclick=null;b.disabled=true;}
       }
     }
     dialog.onclose=()=>{generation++;box.replaceChildren();native.cloud('cancel').catch(()=>{});};

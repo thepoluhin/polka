@@ -76,10 +76,72 @@ jobs:
           sha256sum "Polka-Setup-$V.exe" "Polka-Setup-$V.zip" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Релиз
+      - uses: actions/upload-artifact@v4
         if: steps.v.outputs.skip != '1'
+        with:
+          name: windows-release
+          path: |
+            dist/Polka-Setup-*.exe
+            dist/Polka-Setup-*.zip
+            dist/SHA256SUMS.txt
+          retention-days: 2
+          if-no-files-found: error
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      skip: ${{ steps.v.outputs.skip }}
+
+  clean-install:
+    needs: release
+    if: needs.release.outputs.skip != '1'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+      - name: Проверка чистой установки
+        shell: pwsh
         run: |
-          V=${{ steps.v.outputs.version }}
+          $v = '${{ needs.release.outputs.version }}'
+          $root = "$env:LOCALAPPDATA\Programs\Polka"
+          if ((Test-Path "$env:APPDATA\Полка") -or (Test-Path $root)) { throw 'Expected clean Windows runner' }
+          $setup = Start-Process ".\Polka-Setup-$v.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw 'Setup failed' }
+          $app = "$root\resources\app"
+          $files = 'cloud-api.js','cloud-preview.js','cloud.js','guide.fb2','icon.png','index.html','main.js','package.json','preload.js'
+          if (Compare-Object $files (Get-ChildItem -Force $app -Name)) { throw 'Unexpected package contents' }
+          if ((Get-Content "$app\package.json" -Raw | ConvertFrom-Json).version -ne $v) { throw 'Version mismatch' }
+          node -e "const lib=require(process.argv[1])({dir:'empty',env:{}});lib('status').then(s=>{require('node:assert/strict').deepEqual(s.filter(x=>x.ready).map(x=>x.key),['yandex']);if(s.some(x=>x.folder||x.books.length))process.exit(1)})" "$app\cloud.js"
+          if ($LASTEXITCODE) { throw 'Invalid cloud defaults' }
+          $p = Start-Process "$root\Polka.exe" -PassThru
+          for ($i=0; $i -lt 40; $i++) {
+            Start-Sleep -Milliseconds 500
+            $p.Refresh()
+            if ($p.HasExited) { throw 'Unexpected exit' }
+            if ($p.MainWindowHandle -and $p.Responding) { break }
+          }
+          if (!$p.MainWindowHandle -or !$p.Responding) { throw 'No responsive window' }
+          $p.CloseMainWindow() | Out-Null
+
+  publish:
+    needs: [release, clean-install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: dist
+      - name: Релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ needs.release.outputs.version }}
+          (cd dist && sha256sum -c SHA256SUMS.txt)
           gh release create "v$V" \
             "dist/Polka-Setup-$V.exe" "dist/Polka-Setup-$V.zip" dist/SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "Полка $V" --notes-file "docs/releases/$V.md" --latest

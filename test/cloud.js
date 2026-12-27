@@ -10,13 +10,15 @@ const providers=Object.keys(configs);
 const names=['Северова - Дом у реки.fb2','Morgan - The Lighthouse Keeper.epub','Классика/Ильин - Зимние письма.fb2.zip'];
 const data=names.map(name=>fs.readFileSync(path.join(__dirname,'../testbooks',name)));
 const stats=[0,0,0];let reads=0,blocked=false,version='1';
+let expectedCode='0123456',listCalls=0;
 const options={dir,vault,env:Object.fromEntries(providers.map(k=>['POLKA_'+k.toUpperCase()+'_CLIENT_ID','test'])),
   login:async key=>key==='yandex'?{manual:true,code_verifier:'private-verifier'}:{},api:key=>{
     const i=providers.indexOf(key),file=data[i];
     return {root:'r',token:async params=>{
-      if(key==='yandex')assert.deepEqual(params,{code:'0123456',code_verifier:'private-verifier',grant_type:'authorization_code'});
+      if(key==='yandex')assert.deepEqual(params,{code:expectedCode,code_verifier:'private-verifier',grant_type:'authorization_code'});
       return {access:'private-token'};
     },list:async(s,k)=>{
+      listCalls++;
       if(blocked)throw Error('Offline');
       return k==='r'?[{key:'x',name:'Мои книги',dir:true}]:k==='x'?[{key:'y',name:'Вложенная',dir:true}]:
         [{key:'q',name:'42'+['.fb2','.epub','.fb2.zip'][i],size:file.length,version},{name:'skip.txt'}];
@@ -73,7 +75,7 @@ async function transport(){
     fs.writeFileSync(incoming,JSON.stringify({installed}));
     fs.writeFileSync(path.join(temp,'clients.json'),JSON.stringify({dropbox:'mock'}));
     const imported=library({dir:temp,env:{},vault});
-    assert.deepEqual((await imported('status')).map(s=>s.ready),[false,true,true]);
+    assert.deepEqual((await imported('status')).map(s=>s.ready),[true,true,true]);
     assert.equal(fs.existsSync(incoming),false);
     assert.ok(!fs.readFileSync(path.join(temp,'clients.json'),'utf8').includes('test-only'));
     assert.equal((await library({dir:temp,env:{},vault})('status'))[2].ready,true);
@@ -94,16 +96,40 @@ async function transport(){
     await p.addInitScript(()=>{window.shelf={cloud:window.callCloud,initialFile:async()=>null,onOpenFile(){},setTheme(){},
       pickFolder:async()=>'/local',scan:async()=>[{name:'local.fb2',path:'/local/local.fb2',size:123,mtime:1}],
       read:async()=>new TextEncoder().encode('<FictionBook><body><section><p>Local</p></section></body></FictionBook>')}});
+    const configured=action;
+    action=library({dir:path.join(dir,'clean'),env:{},vault});
+    const clean=(await action('status')).filter(s=>s.ready).map(s=>s.key);
+    console.log('Fresh profile',clean);
+    assert.deepEqual(clean,['yandex']);
     await p.goto(pathToFileURL(path.resolve(__dirname,'../dist/app/index.html')).href);
+    await p.click('#cloud-empty');
+    await p.locator('#cloud-list button').first().waitFor();
+    assert.equal(await p.locator('#cloud-list strong').count(),clean.length);
+    assert.equal(await p.getByText('Войти и выбрать папку',{exact:true}).count(),clean.length);
+    await p.getByText('Яндекс Диск',{exact:true}).waitFor();
+    await p.click('#cloud-close');
+    action=configured;
     await p.locator('#btn-folder-empty').waitFor();
     for(let i=0;i<3;i++){
       await p.click(i?'#cloud-open':'#cloud-empty');
       await p.getByText('Войти и выбрать папку',{exact:true}).first().click();
       if(!i){
         const code=p.getByPlaceholder('Код Яндекса');
-        await code.fill('123');
-        assert.ok(await p.getByText('Подтвердить код').isDisabled());
-        await code.fill('0123456');
+        const confirm=p.getByText('Подтвердить код');
+        for(const invalid of ['   ','https://example.org/','x'.repeat(513)]){
+          await code.fill(invalid);
+          assert.ok(await confirm.isDisabled());
+        }
+        for(const fake of ['012345','01234567','Demo-123']){
+          expectedCode=fake;
+          await code.fill(' \u200b'+fake+' ');
+          await confirm.click();
+          await p.getByText('Мои книги',{exact:true}).waitFor();
+          await p.getByText('К списку облаков',{exact:true}).click();
+          await p.getByText('Войти и выбрать папку',{exact:true}).first().click();
+        }
+        expectedCode='0123456';
+        await code.fill('012 3456');
         await code.press('Enter');
       }
       await p.getByText('Мои книги',{exact:true}).click();
@@ -131,11 +157,13 @@ async function transport(){
     await p.locator('[data-book-name="42.fb2"]').click();
     await p.waitForFunction(()=>window.__polka.R.book?.title==='Дом у реки');
     assert.equal(reads,2);
+    const beforeReload=listCalls;
     blocked=true;action=library(options);await p.reload();
     await p.waitForFunction(()=>window.__polka.L.entries.some(e=>e.offline));
     await p.evaluate(()=>window.__polka.openEntry(window.__polka.L.entries.find(e=>e.offline)));
     assert.equal(await p.evaluate(()=>window.__polka.R.book.title),'Дом у реки');
     assert.equal(reads,2);
+    assert.equal(listCalls,beforeReload);
     await assert.rejects(action('refresh','yandex'));
     assert.ok((await action('status'))[0].books[0].offline);
     blocked=false;version='2';await action('refresh','yandex');
